@@ -1,0 +1,53 @@
+"""Composition root: the only module that picks implementations and wires them together.
+
+Production uses build_system with real implementations chosen from config; tests pass fakes.
+Background loops call System.tick on a timer; tests call it directly so every run is deterministic.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from fastapi import FastAPI
+
+from gpuops.domain.fleet import FleetConfig
+from gpuops.fleet.cloud.base import CloudProvider
+from gpuops.knowledge.embedder import Embedder
+from gpuops.knowledge.vector_store import VectorStore
+from gpuops.llm.base import LlmProvider
+from gpuops.notify.base import Notifier
+
+
+@dataclass
+class Dependencies:
+    """The swappable parts build_system can't pick from config alone."""
+
+    llm: LlmProvider
+    notifier: Notifier
+    embedder: Embedder
+    vector_store: VectorStore
+    clock: Callable[[], datetime]
+    cloud_providers: dict[str, CloudProvider] = field(default_factory=dict)
+
+
+@dataclass
+class AgentLimits:
+    max_tool_calls: int = 8
+    timeout_s: float = 120
+
+
+@dataclass
+class System:
+    api: FastAPI
+    tick: Callable[[], None]  # one cycle: rules, investigations, placement, approved actions
+
+
+def build_system(
+    fleet: FleetConfig,
+    db_path: Path,
+    collector_token: str,
+    deps: Dependencies,
+    limits: AgentLimits | None = None,
+) -> System:
+    raise NotImplementedError
