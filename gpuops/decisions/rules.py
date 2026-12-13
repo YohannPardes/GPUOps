@@ -2,11 +2,14 @@
 
 from typing import Any
 
-from gpuops.decisions.base import DecisionModel
+from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.decisions import Decision, Question
 
 
 class RuleDecisions(DecisionModel):
     def decide(self, state: dict[str, Any], questions: dict[str, Question]) -> dict[str, Decision]:
         """Every question answered with its default, at full confidence. DecisionUnavailable if one has none."""
-        raise NotImplementedError
+        missing = [key for key, q in questions.items() if q.default is None]
+        if missing:
+            raise DecisionUnavailable(f"no hard-coded answer for {missing}")
+        return {key: Decision(value=q.default, confidence=1) for key, q in questions.items() if q.default is not None}
