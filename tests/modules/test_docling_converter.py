@@ -12,7 +12,7 @@ pytest.importorskip("docling")
 
 from gpuops.knowledge.converters.docling import DoclingConverter  # noqa: E402  (needs the docling group)
 
-FIXTURES = Path(__file__).parents[3] / "fixtures" / "knowledge"
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "knowledge"
 MD, PDF, TXT = "text/markdown", "application/pdf", "text/plain"
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 

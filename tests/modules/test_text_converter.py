@@ -8,7 +8,7 @@ from gpuops.knowledge.converters.base import ConversionError, UnsupportedMediaTy
 from gpuops.knowledge.converters.text import TextConverter
 from gpuops.knowledge.documents import Document
 
-FIXTURES = Path(__file__).parents[3] / "fixtures" / "knowledge"
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "knowledge"
 
 
 def convert(text: str | bytes, media_type: str = "text/plain") -> list[tuple[str, str]]:

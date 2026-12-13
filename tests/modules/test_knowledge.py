@@ -9,7 +9,7 @@ from qdrant_client import QdrantClient
 
 from gpuops.domain.knowledge import DocKind, DocMetadata
 from gpuops.knowledge.chunker import Chunker
-from gpuops.knowledge.converters.base import UnsupportedMediaType
+from gpuops.knowledge.converters.base import ConversionError, UnsupportedMediaType
 from gpuops.knowledge.converters.text import TextConverter
 from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.knowledge.qdrant_store import QdrantVectorStore
@@ -109,9 +109,38 @@ def test_an_empty_knowledge_base_finds_nothing(kb: KnowledgeBase) -> None:
     assert kb.search("anything") == []
 
 
-def test_an_unsupported_file_is_refused(kb: KnowledgeBase) -> None:
-    with pytest.raises(UnsupportedMediaType):
-        kb.ingest(b"%PDF-1.7", "application/pdf", meta("disk"))
+def test_ingest_says_how_many_chunks_it_stored(kb: KnowledgeBase) -> None:
+    assert kb.ingest(DISK, "text/plain", meta("disk")) == len(kb.search("disk", k=100)) > 0
+
+
+def test_search_returns_at_most_top_k_by_default(kb: KnowledgeBase) -> None:
+    for i in range(6):
+        kb.ingest(DISK, "text/plain", meta(f"disk-{i}"))  # 6 documents, more than top_k
+
+    assert len(kb.search("disk")) == 5
+
+
+def test_a_document_emptied_since_its_last_ingest_disappears(kb: KnowledgeBase) -> None:
+    kb.ingest(DISK, "text/plain", meta("disk"))
+
+    assert kb.ingest(b"  \n\n ", "text/plain", meta("disk")) == 0
+    assert kb.search("disk") == []
+
+
+@pytest.mark.parametrize(
+    ("data", "media_type", "error"),
+    [(b"%PDF-1.7", "application/pdf", UnsupportedMediaType), (b"\xff\xfe", "text/plain", ConversionError)],
+    ids=["unsupported", "not-utf8"],
+)
+def test_a_bad_file_is_refused_and_the_previous_version_kept(
+    kb: KnowledgeBase, data: bytes, media_type: str, error: type[Exception]
+) -> None:
+    kb.ingest(DISK, "text/plain", meta("disk"))
+
+    with pytest.raises(error):
+        kb.ingest(data, media_type, meta("disk"))
+
+    assert {h.chunk.metadata.doc_id for h in kb.search("disk")} == {"disk"}
 
 
 def test_a_real_runbook_is_found_by_its_section(kb: KnowledgeBase) -> None:
