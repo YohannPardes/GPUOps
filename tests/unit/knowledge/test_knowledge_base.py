@@ -39,8 +39,8 @@ def store() -> RecordingStore:
 
 @pytest.fixture
 def kb(store: RecordingStore) -> KnowledgeBase:
-    # 90 characters: each paragraph above is its own chunk, after its "<title>\n\n" prefix
-    return KnowledgeBase(TextConverter(), Chunker(max_length=90), HashEmbedder(), store, top_k=3)
+    # 60 characters: each paragraph above is its own chunk, after its "<title>\n\n" prefix
+    return KnowledgeBase(TextConverter(), Chunker(max_length=60), HashEmbedder(), store, top_k=3)
 
 
 def meta(doc_id: str = "rb-415") -> DocMetadata:

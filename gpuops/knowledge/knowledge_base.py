@@ -3,6 +3,7 @@
 from gpuops.domain.knowledge import DocMetadata, Hit
 from gpuops.knowledge.chunker import Chunker
 from gpuops.knowledge.converters.base import DocumentConverter
+from gpuops.knowledge.documents import Document
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.vector_store import VectorStore
 
@@ -20,12 +21,20 @@ class KnowledgeBase:
     def ingest(self, data: bytes, media_type: str, metadata: DocMetadata) -> int:
         """Convert, chunk, embed and store a document, replacing any earlier version with the same doc_id.
         Returns the number of chunks stored. Raises UnsupportedMediaType or ConversionError for a bad file."""
-        raise NotImplementedError
+        elements = self.converter.convert(data, media_type)  # a bad file raises here, before the store is touched
+        chunks = self.chunker.chunk_elements(Document(metadata, tuple(elements)))
+        vectors = self.embedder.embed([chunk.text for chunk in chunks]) if chunks else []
+        # the old version goes only once the new one is ready; an emptied document is just deleted
+        self.store.delete(metadata.doc_id)
+        if chunks:
+            self.store.upsert(chunks, vectors)
+        return len(chunks)
 
     def delete(self, doc_id: str) -> None:
         """Forget a document."""
-        raise NotImplementedError
+        self.store.delete(doc_id)
 
     def search(self, query: str, k: int | None = None, filters: dict[str, str] | None = None) -> list[Hit]:
         """The chunks most relevant to the query, best first. filters match DocMetadata fields exactly."""
-        raise NotImplementedError
+        [vector] = self.embedder.embed([query])
+        return self.store.search(vector, self.top_k if k is None else k, filters)

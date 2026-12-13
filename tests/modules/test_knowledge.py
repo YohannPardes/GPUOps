@@ -117,6 +117,7 @@ def test_an_unsupported_file_is_refused(kb: KnowledgeBase) -> None:
 def test_a_real_runbook_is_found_by_its_section(kb: KnowledgeBase) -> None:
     kb.ingest((FIXTURES / "runbook_high_latency.txt").read_bytes(), "text/plain", meta("latency"))
 
-    [best, *_] = kb.search("who to escalate to when latency stays high")
+    [best, *_] = kb.search("escalation on-call contact")
 
     assert best.chunk.metadata.doc_id == "latency"
+    assert best.chunk.heading_path == ("RB-415: HIGH API LATENCY", "5. ESCALATION")
