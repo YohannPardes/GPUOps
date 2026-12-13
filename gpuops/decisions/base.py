@@ -1,4 +1,5 @@
-"""The decision model: cheap typed answers that spare chat-LLM calls. Jev first, the chat LLM as fallback."""
+"""The decision model: typed answers to small questions. Jev, the hosted LLM, Ollama and hard-coded rules all
+implement it; FallbackDecisions chains them in the order config.yaml gives for each need."""
 
 from abc import ABC, abstractmethod
 from typing import Any
@@ -7,7 +8,7 @@ from gpuops.domain.decisions import Decision, Question
 
 
 class DecisionUnavailable(Exception):
-    """The model couldn't answer (down, no key, invalid answer). The caller falls back to its safe default."""
+    """The model couldn't answer (down, no key, invalid answer, no default). A chain moves on to the next one."""
 
 
 class DecisionModel(ABC):
