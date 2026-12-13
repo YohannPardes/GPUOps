@@ -12,8 +12,10 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
+from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.actions import ActionProposal
-from gpuops.domain.incidents import Anomaly, IncidentReport
+from gpuops.domain.decisions import Decision, Question
+from gpuops.domain.incidents import Anomaly, IncidentReport, Notification
 from gpuops.knowledge.embedder import Embedder
 from gpuops.llm.base import LlmProvider
 from gpuops.notify.base import Notifier
@@ -36,6 +38,7 @@ class RecordingNotifier(Notifier):
         self.alerts: list[Anomaly] = []
         self.reports: list[IncidentReport] = []
         self.approvals: list[ActionProposal] = []
+        self.notifications: list[Notification] = []
 
     def send(self, text: str) -> None:
         self.texts.append(text)
@@ -48,6 +51,9 @@ class RecordingNotifier(Notifier):
 
     def ask_approval(self, proposal: ActionProposal) -> None:
         self.approvals.append(proposal)
+
+    def notify(self, notification: Notification) -> None:
+        self.notifications.append(notification)
 
 
 class _Counter:
@@ -134,3 +140,11 @@ class HashEmbedder(Embedder):
                 v[int(hashlib.md5(word.encode()).hexdigest(), 16) % self.size] += 1.0
             vectors.append(v)
         return vectors
+
+
+class UnavailableDecisions(DecisionModel):
+    """A decision model that is always down, so every decision takes its safe default (usually: ask the agent).
+    System tests use it to stay independent of which decisions are delegated."""
+
+    def decide(self, state: dict[str, Any], questions: dict[str, Question]) -> dict[str, Decision]:
+        raise DecisionUnavailable("no decision model in tests")

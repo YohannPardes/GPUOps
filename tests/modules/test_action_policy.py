@@ -7,8 +7,8 @@ import pytest
 from gpuops.actions.policy import permission_for
 from gpuops.domain.actions import ActionKind, Permission
 
-# Anything that stops work or spends money waits for a person.
-NEEDS_APPROVAL = ["cancel_job", "move_job", "provision_node", "stop_node"]
+# Anything that stops work, reorders it or spends money waits for a person.
+NEEDS_APPROVAL = ["cancel_job", "move_job", "change_job_importance", "provision_node", "stop_node"]
 
 
 @pytest.mark.parametrize("kind", NEEDS_APPROVAL)

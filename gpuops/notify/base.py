@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 
 from gpuops.domain.actions import ActionProposal
-from gpuops.domain.incidents import Anomaly, IncidentReport
+from gpuops.domain.incidents import Anomaly, IncidentReport, Notification
 
 
 class Notifier(ABC):
@@ -19,3 +19,7 @@ class Notifier(ABC):
     @abstractmethod
     def ask_approval(self, proposal: ActionProposal) -> None:
         """Show the proposal with Approve / Reject; the answer comes back through the API."""
+
+    @abstractmethod
+    def notify(self, notification: Notification) -> None:
+        """A message the agent wrote for a case (already deduplicated and rate-limited by the backend)."""

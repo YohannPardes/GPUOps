@@ -17,19 +17,26 @@ import yaml
 from fastapi.testclient import TestClient
 
 from gpuops.api.schemas import JobView, NodeOrders, NodeView
-from gpuops.container import AgentLimits, Dependencies, System, build_system
+from gpuops.container import Dependencies, System, build_system
 from gpuops.domain.actions import ActionProposal
+from gpuops.domain.agent import AgentLimits, Budget
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from gpuops.knowledge.vector_store import InMemoryVectorStore
-from tests.fakes import FakeClock, FakeLlm, HashEmbedder, RecordingNotifier
+from tests.fakes import FakeClock, FakeLlm, HashEmbedder, RecordingNotifier, UnavailableDecisions
 
 TOKEN = "e2e-collector-token-0123"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 FLEET = FleetConfig.model_validate(yaml.safe_load((Path(__file__).parent / "fleet.yaml").read_text()))
-LIMITS = AgentLimits(max_tool_calls=4)
+BUDGET = Budget(max_tool_calls=4, timeout_s=30, max_tokens=50_000)
+LIMITS = AgentLimits(
+    incident={"info": BUDGET, "warning": BUDGET, "critical": BUDGET},
+    question=BUDGET,
+    drafting=BUDGET,
+    daily_tokens=1_000_000,
+)
 SCHEDULING = SchedulingConfig(
     spare_if_progress_at_least=0.8, spare_if_remaining_under_minutes=60, resume_protection_minutes=10
 )
@@ -155,6 +162,7 @@ def make_e2e(tmp_path: Path) -> MakeE2E:
             embedder=HashEmbedder(),
             vector_store=InMemoryVectorStore(),
             clock=clock,
+            decisions=UnavailableDecisions(),  # every decision takes its safe default
             cloud_providers={
                 "simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, FLEET.gpu_models, clock)
             },

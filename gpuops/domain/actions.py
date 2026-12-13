@@ -10,6 +10,7 @@ ActionKind = Literal[
     "schedule_job",
     "cancel_job",
     "move_job",
+    "change_job_importance",
     "provision_node",
     "stop_node",
     "create_monitoring_rule",

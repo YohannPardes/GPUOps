@@ -5,7 +5,8 @@ same overconfident claims, so these tests hold whatever tools and prompts the ag
 
 from typing import Any
 
-from tests.e2e.conftest import LIMITS, MakeE2E
+from gpuops.domain.incidents import Answer
+from tests.e2e.conftest import BUDGET, MakeE2E
 
 OOM_LOG = ("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 31.84 GiB total capacity)",)
 NEVER_CALLED_TOOL = "a_tool_that_does_not_exist"
@@ -54,17 +55,18 @@ def test_a_failed_job_is_investigated_and_the_models_claims_are_checked(make_e2e
     assert all(a.status == "pending" for a in e2e.actions())
 
 
-def test_an_investigation_that_never_concludes_says_the_evidence_is_insufficient(make_e2e: MakeE2E) -> None:
+def test_a_question_the_agent_cannot_settle_says_the_evidence_is_insufficient(make_e2e: MakeE2E) -> None:
     e2e = make_e2e(keeps_calling_tools=True)
     e2e.push_for(seconds=20, util=23.0, cpu=97.0)
 
     response = e2e.client.post(
-        "/api/investigations", json={"node_id": "workstation", "question": "Why is my training slow?"}
+        "/api/questions", json={"node_id": "workstation", "question": "Why is my training slow?"}
     )
 
     assert response.status_code == 200
-    report = response.json()
-    assert report["insufficient_evidence"] is True
-    assert report["probable_root_cause"] is None
-    assert report["confidence"] == "low"
-    assert e2e.llm.calls <= LIMITS.max_tool_calls + 1  # the budget, plus at most one call to conclude
+    answer = Answer.model_validate(response.json())
+    assert answer.insufficient_evidence is True
+    assert answer.confidence == "low"
+    assert answer.related_incident_id is None  # no problem was established, so nothing is filed
+    assert e2e.incidents() == []
+    assert e2e.llm.calls <= BUDGET.max_tool_calls + 1  # the budget, plus at most one call to conclude

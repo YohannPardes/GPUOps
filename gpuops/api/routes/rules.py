@@ -1,6 +1,6 @@
 from fastapi import APIRouter, status
 
-from gpuops.api.schemas import RuleFromText
+from gpuops.api.schemas import FromText
 from gpuops.domain.rules import MonitoringRule
 
 router = APIRouter(prefix="/api/rules", tags=["rules"])
@@ -13,7 +13,7 @@ def list_rules() -> list[MonitoringRule]:
 
 
 @router.post("/from-text", status_code=status.HTTP_201_CREATED)
-def create_from_text(request: RuleFromText) -> MonitoringRule:
+def create_from_text(request: FromText) -> MonitoringRule:
     """The LLM drafts a RuleDraft once; 422 if the draft doesn't validate, and nothing is saved."""
     raise NotImplementedError
 

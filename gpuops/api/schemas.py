@@ -74,11 +74,13 @@ class NodeView(BaseModel):
 # --- agent ---
 
 
-class InvestigationRequest(BaseModel):
+class QuestionRequest(BaseModel):
     question: str = Field(min_length=1)
     node_id: str | None = None
     gpu_index: int | None = None
 
 
-class RuleFromText(BaseModel):
+class FromText(BaseModel):
+    """A plain-language request the agent turns into a draft (a rule or a job)."""
+
     text: str = Field(min_length=1)
