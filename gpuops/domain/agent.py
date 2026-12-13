@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, Field
 
-from gpuops.domain.incidents import Severity
+from gpuops.domain.monitoring import Severity
 
 
 class Budget(BaseModel):

@@ -88,69 +88,31 @@ def test_a_more_important_job_stops_a_checkpointable_one_which_resumes_later(mak
     assert resume.resume is True
 
 
-@pytest.mark.parametrize(
-    ("running_importance", "progress", "minutes_running", "new_importance", "stopped"),
-    [
-        (2, 0.85, 600, 3, False),  # past spare_if_progress_at_least: it finishes first
-        (2, 0.5, 40, 3, False),  # about 40 minutes left, under spare_if_remaining_under_minutes
-        (2, 0.95, 600, 5, True),  # 5 always wins, however close the other job is to the end
-        (0, 0.95, 600, 1, True),  # 0 always yields, however close it is to the end
-        (3, 0.1, 600, 3, False),  # equal importance never stops anyone
-    ],
-)
-def test_who_gets_stopped_depends_on_importance_and_how_close_the_job_is_to_finishing(
-    make_e2e: MakeE2E,
-    running_importance: int,
-    progress: float,
-    minutes_running: int,
-    new_importance: int,
-    stopped: bool,
-) -> None:
-    assert SCHEDULING.spare_if_progress_at_least == 0.8 and SCHEDULING.spare_if_remaining_under_minutes == 60
+def test_a_job_close_to_finishing_is_spared(make_e2e: MakeE2E) -> None:
+    """One case end to end; every rule of who gets stopped is in tests/modules/test_placement.py."""
+    assert SCHEDULING.spare_if_progress_at_least == 0.8
     e2e = make_e2e()
     e2e.push(vram_used_gb=0.5)
-    job = running(e2e, importance=running_importance)
-    e2e.wait(minutes=minutes_running)
-    e2e.report_job("workstation", job, "running", progress=progress)
-    e2e.submit(name="new", estimated_vram_gb=BIG, importance=new_importance)
-    e2e.settle()
-
-    assert (job in e2e.orders().stop) is stopped
-
-
-def test_a_job_that_cannot_checkpoint_is_never_stopped(make_e2e: MakeE2E) -> None:
-    e2e = make_e2e()
-    e2e.push(vram_used_gb=0.5)
-    job = running(e2e, importance=0, checkpointable=False)
-    top = e2e.submit(name="top", estimated_vram_gb=BIG, importance=5)
+    job = running(e2e, importance=2)
+    e2e.wait(minutes=600)
+    e2e.report_job("workstation", job, "running", progress=0.85)
+    e2e.submit(name="new", estimated_vram_gb=BIG, importance=3)
     e2e.settle()
 
     assert e2e.orders().stop == []
-    assert e2e.job(job).status == "running"
-    assert e2e.job(top.id).status == "queued"
 
 
-@pytest.mark.parametrize(
-    ("resumed_importance", "minutes_after_resume", "new_importance", "stopped"),
-    [
-        (2, 5, 3, False),  # just resumed: protected for resume_protection_minutes
-        (2, 11, 3, True),  # protection over
-        (2, 1, 5, True),  # 5 ignores the protection
-        (0, 1, 1, True),  # 0 gets no protection
-    ],
-)
-def test_a_just_resumed_job_is_protected_except_against_5_and_unless_it_is_0(
-    make_e2e: MakeE2E, resumed_importance: int, minutes_after_resume: int, new_importance: int, stopped: bool
-) -> None:
+def test_a_just_resumed_job_is_not_stopped_again_at_once(make_e2e: MakeE2E) -> None:
+    """The system must remember when a job resumed; the other protection rules are in test_placement.py."""
     assert SCHEDULING.resume_protection_minutes == 10
     e2e = make_e2e()
     e2e.push(vram_used_gb=0.5)
-    job = resumed(e2e, resumed_importance)
-    e2e.wait(minutes=minutes_after_resume)
-    e2e.submit(name="new", estimated_vram_gb=BIG, importance=new_importance)
+    job = resumed(e2e, importance=2)
+    e2e.wait(minutes=5)
+    e2e.submit(name="new", estimated_vram_gb=BIG, importance=3)
     e2e.settle()
 
-    assert (job in e2e.orders().stop) is stopped
+    assert job not in e2e.orders().stop
 
 
 def test_a_running_job_shows_its_progress_and_time_to_next_checkpoint(make_e2e: MakeE2E) -> None:

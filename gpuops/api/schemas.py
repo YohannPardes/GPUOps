@@ -8,7 +8,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from gpuops.domain.fleet import NodeKind, NodeStatus
+from gpuops.domain.fleet import Gpu, Node
 from gpuops.domain.jobs import Job, RunState
 
 # --- node agent ---
@@ -50,25 +50,17 @@ class JobView(Job):
 # --- fleet ---
 
 
-class GpuView(BaseModel):
-    """A declared GPU with its latest measurements (None until the node first reports)."""
+class GpuView(Gpu):
+    """A GPU with its latest measurements (None until the node first reports)."""
 
-    index: int
-    model: str  # key in the fleet.yaml catalog
-    vram_total_gb: float
+    vram_total_gb: float  # from the fleet.yaml catalog
     utilization_pct: float | None = None
     memory_used_mb: float | None = None
     temperature_c: float | None = None
 
 
-class NodeView(BaseModel):
-    id: str
-    kind: NodeKind
-    provider: str | None = None
-    status: NodeStatus
-    last_seen: datetime | None = None
-    cost_per_hour: float = 0.0
-    gpus: list[GpuView]
+class NodeView(Node):
+    gpus: list[GpuView]  # the same GPUs, with their measurements
 
 
 # --- agent ---

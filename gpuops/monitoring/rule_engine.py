@@ -3,8 +3,7 @@ telemetry from the MetricsStore and passes it in."""
 
 from datetime import datetime
 
-from gpuops.domain.incidents import Anomaly
-from gpuops.domain.rules import MonitoringRule
+from gpuops.domain.monitoring import Anomaly, MonitoringRule
 from gpuops.domain.telemetry import TelemetryBatch
 
 

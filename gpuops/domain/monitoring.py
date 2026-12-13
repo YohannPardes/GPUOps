@@ -1,11 +1,12 @@
-"""Monitoring rules: built in, or written by the user in plain language and validated into this shape."""
+"""Monitoring: rules (built in, or written in plain language and validated into this shape) and the anomalies
+they raise. Deterministic: no LLM involved once a rule exists."""
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from gpuops.domain.incidents import Severity
-
+Severity = Literal["info", "warning", "critical"]  # lowest first
 Metric = Literal[
     "gpu_utilization_pct",
     "gpu_memory_used_pct",
@@ -42,3 +43,15 @@ class RuleDraft(BaseModel):
 class MonitoringRule(RuleDraft):
     id: str
     created_by: Literal["builtin", "user"]
+
+
+class Anomaly(BaseModel):
+    """A rule that fired."""
+
+    rule_id: str
+    node_id: str
+    gpu_index: int | None = None
+    severity: Severity
+    started_at: datetime
+    message: str
+    observed: dict[str, float] = {}  # the metric values that triggered it

@@ -41,7 +41,7 @@ def test_a_job_too_big_for_local_gpus_bursts_to_cloud_only_after_approval(make_e
     [proposal] = e2e.actions(status="pending")
     assert proposal.kind == "provision_node"
     assert proposal.permission == "approval"
-    assert e2e.notifier.approvals == [proposal]
+    assert [n.action_ids for n in e2e.notifier.sent if n.action_ids] == [[proposal.id]]
     assert [n for n in e2e.fleet() if n.kind == "cloud"] == []
 
     assert e2e.client.post(f"/api/actions/{proposal.id}/approve").status_code == 200
@@ -69,4 +69,4 @@ def test_a_cloud_job_over_its_cost_cap_is_rejected_without_asking(make_e2e: Make
 
     assert e2e.job(job.id).status == "rejected"
     assert e2e.actions() == []
-    assert e2e.notifier.approvals == []
+    assert [n for n in e2e.notifier.sent if n.action_ids] == []

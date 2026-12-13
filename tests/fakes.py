@@ -13,9 +13,8 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
-from gpuops.domain.actions import ActionProposal
 from gpuops.domain.decisions import Decision, Question
-from gpuops.domain.incidents import Anomaly, IncidentReport, Notification
+from gpuops.domain.notifications import Notification
 from gpuops.knowledge.embedder import Embedder
 from gpuops.llm.base import LlmProvider
 from gpuops.notify.base import Notifier
@@ -34,26 +33,10 @@ class FakeClock:
 
 class RecordingNotifier(Notifier):
     def __init__(self) -> None:
-        self.texts: list[str] = []
-        self.alerts: list[Anomaly] = []
-        self.reports: list[IncidentReport] = []
-        self.approvals: list[ActionProposal] = []
-        self.notifications: list[Notification] = []
-
-    def send(self, text: str) -> None:
-        self.texts.append(text)
-
-    def alert(self, anomaly: Anomaly) -> None:
-        self.alerts.append(anomaly)
-
-    def report(self, report: IncidentReport) -> None:
-        self.reports.append(report)
-
-    def ask_approval(self, proposal: ActionProposal) -> None:
-        self.approvals.append(proposal)
+        self.sent: list[Notification] = []
 
     def notify(self, notification: Notification) -> None:
-        self.notifications.append(notification)
+        self.sent.append(notification)
 
 
 class _Counter:

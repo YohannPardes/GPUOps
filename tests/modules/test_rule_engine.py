@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from gpuops.domain.rules import Condition, MonitoringRule
+from gpuops.domain.monitoring import Condition, MonitoringRule
 from gpuops.domain.telemetry import TelemetryBatch
 from gpuops.monitoring.rule_engine import RuleEngine
 from tests.modules.samples import batch

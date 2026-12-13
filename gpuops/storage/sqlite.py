@@ -7,7 +7,7 @@ from gpuops.domain.actions import ActionProposal, ApprovalStatus
 from gpuops.domain.fleet import Node
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import Job, JobStatus
-from gpuops.domain.rules import MonitoringRule
+from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
 from gpuops.storage.base import ActionStore, IncidentStore, JobStore, MetricsStore, NodeStore, RuleStore
 

@@ -1,5 +1,6 @@
 """The fleet: GPU models, nodes and their GPUs. FleetConfig is what fleet.yaml holds."""
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Literal
 
@@ -21,8 +22,8 @@ class GpuModel(BaseModel):
     power_limit_w: float = Field(gt=0)
 
 
-class GpuSlot(BaseModel):
-    """A GPU of a declared node: its index on the machine and its catalog model."""
+class Gpu(BaseModel):
+    """A GPU of a node: its index on the machine and its catalog model."""
 
     index: int = Field(ge=0)
     model: str  # key in FleetConfig.gpu_models
@@ -43,11 +44,13 @@ class NodeConfig(BaseModel):
     enabled: bool = True
     ssh: SshConfig | None = None  # required when source is "ssh"
     replay_file: str | None = None  # required when source is "replay"
-    gpus: list[GpuSlot]
+    gpus: list[Gpu]
 
 
-class SimulatedOffer(BaseModel):
-    model: str
+class GpuOffer(BaseModel):
+    """Machines of one GPU model to rent, at a price. Listed in fleet.yaml for the simulated provider."""
+
+    model: str  # key in FleetConfig.gpu_models
     gpus: int = Field(ge=1)
     cost_per_hour: float = Field(ge=0)
 
@@ -55,7 +58,7 @@ class SimulatedOffer(BaseModel):
 class CloudProviderConfig(BaseModel):
     enabled: bool = True
     allowed_models: list[str] = []
-    offers: list[SimulatedOffer] = []  # simulated provider only
+    offers: list[GpuOffer] = []  # simulated provider only
 
 
 class CloudConfig(BaseModel):
@@ -86,12 +89,6 @@ class FleetConfig(BaseModel):
 # --- runtime ---
 
 
-class Gpu(BaseModel):
-    node_id: str
-    index: int
-    model: str
-
-
 class Node(BaseModel):
     """A node as the control plane knows it: declared in fleet.yaml, or rented from a cloud provider."""
 
@@ -101,7 +98,7 @@ class Node(BaseModel):
     cost_per_hour: float = 0.0
     status: NodeStatus
     last_seen: datetime | None = None
-    gpus: list[Gpu]
+    gpus: Sequence[Gpu]  # Sequence so views can narrow it to a subclass of Gpu
 
 
 class GpuState(BaseModel):
@@ -124,10 +121,9 @@ class GpuRequirement(BaseModel):
     max_cost_per_hour: float | None = None
 
 
-class CloudOffer(BaseModel):
+class CloudOffer(GpuOffer):
+    """An offer as a provider lists it right now."""
+
     provider: str
     offer_id: str
-    model: str
-    gpus: int
-    cost_per_hour: float
     region: str | None = None
