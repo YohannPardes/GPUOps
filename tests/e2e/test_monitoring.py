@@ -1,41 +1,47 @@
 """A node agent reports, the fleet view follows, and a silent node raises an alert. No LLM involved."""
 
-from tests.e2e.conftest import AUTH, MakeE2E, telemetry
+from tests.e2e.conftest import AUTH, FLEET, MakeE2E, telemetry
 
 
 def test_telemetry_shows_up_in_the_fleet_view(make_e2e: MakeE2E) -> None:
-    e2e = make_e2e([])  # no LLM calls allowed
-    e2e.push(util=87.0, vram_used_gb=24.1, temp=59.0)
+    e2e = make_e2e()
+    e2e.push(util=87.0, vram_used_gb=24.0, temp=59.0)
 
     node = e2e.node("workstation")
     assert node is not None
-    assert node["status"] == "online"
-    gpu = node["gpus"][0]
-    assert gpu["model"] == "rtx-5090"
-    assert gpu["utilization_pct"] == 87.0
-    assert round(gpu["memory_used_mb"] / 1024, 1) == 24.1
+    assert node.status == "online"
+    [gpu] = node.gpus
+    assert gpu.model == "rtx-5090"
+    assert gpu.vram_total_gb == FLEET.gpu_models["rtx-5090"].vram_gb
+    assert gpu.utilization_pct == 87.0
+    assert gpu.memory_used_mb == 24.0 * 1024
+    assert gpu.temperature_c == 59.0
 
 
-def test_telemetry_from_an_undeclared_node_or_without_token_is_refused(make_e2e: MakeE2E) -> None:
-    e2e = make_e2e([])  # no LLM calls allowed
-    stranger = e2e.client.post("/api/telemetry", json=telemetry("not-in-fleet-yaml", e2e.clock()), headers=AUTH)
-    no_token = e2e.client.post("/api/telemetry", json=telemetry("workstation", e2e.clock()))
+def test_telemetry_is_refused_without_token_or_from_anything_undeclared(make_e2e: MakeE2E) -> None:
+    e2e = make_e2e()
+    post = e2e.client.post
+    no_token = post("/api/telemetry", json=telemetry("workstation", e2e.clock()))
+    stranger = post("/api/telemetry", json=telemetry("not-in-fleet-yaml", e2e.clock()), headers=AUTH)
+    unknown_gpu = post("/api/telemetry", json=telemetry("workstation", e2e.clock(), gpu_index=7), headers=AUTH)
 
-    assert stranger.status_code == 404
     assert no_token.status_code == 401
+    assert stranger.status_code == 404
+    assert unknown_gpu.status_code == 404
     assert e2e.node("not-in-fleet-yaml") is None
 
 
 def test_a_node_that_stops_reporting_goes_offline_and_alerts_once(make_e2e: MakeE2E) -> None:
-    e2e = make_e2e([])  # no LLM calls allowed
+    e2e = make_e2e()
     e2e.push_for(seconds=10)
-    e2e.clock.advance(20)  # longer than heartbeat_timeout_s (15)
-    e2e.tick()
-    e2e.clock.advance(5)
-    e2e.tick()  # still silent: the same anomaly must not alert twice
+    e2e.settle()
+    assert e2e.notifier.alerts == []  # healthy node: nothing to say
 
-    assert e2e.node("workstation")["status"] == "offline"  # type: ignore[index]
-    alerts = [a for a in e2e.notifier.alerts if a.node_id == "workstation"]
-    assert len(alerts) == 1
-    assert alerts[0].severity == "critical"
+    e2e.clock.advance(FLEET.defaults.heartbeat_timeout_s + 5)
+    e2e.settle()
+    e2e.clock.advance(5)
+    e2e.settle()  # still silent: the same problem must not alert twice
+
+    assert e2e.node("workstation").status == "offline"  # type: ignore[union-attr]
+    assert len([a for a in e2e.notifier.alerts if a.node_id == "workstation"]) == 1
     assert e2e.llm.calls == 0

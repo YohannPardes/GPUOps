@@ -1,0 +1,24 @@
+# The fleet the end-to-end tests run against: one local GPU, one simulated cloud offer.
+gpu_models:
+  rtx-5090:  {name: NVIDIA GeForce RTX 5090, vram_gb: 32, power_limit_w: 575}
+  a100-80gb: {name: NVIDIA A100 80GB, vram_gb: 80, power_limit_w: 400}
+
+defaults:
+  vram_reserve_gb: 2
+  heartbeat_timeout_s: 15
+
+nodes:
+  - id: workstation
+    kind: local
+    source: nvml
+    gpus:
+      - {index: 0, model: rtx-5090}
+
+cloud:
+  max_nodes: 1
+  max_cost_per_hour: 3.0
+  idle_stop_minutes: 15
+  providers:
+    simulated:
+      offers:
+        - {model: a100-80gb, gpus: 1, cost_per_hour: 1.6}

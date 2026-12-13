@@ -39,6 +39,7 @@ class Job(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     exit_code: int | None = None
+    log_tail: list[str] = []  # last output lines reported by the node agent
 
 
 class JobHandle(BaseModel):
