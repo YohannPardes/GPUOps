@@ -50,3 +50,25 @@ class IncidentReport(BaseModel):
     recommended_actions: list[RecoveryAction]
     knowledge_sources: list[str]
     created_at: datetime | None = None  # set by the backend
+
+
+class Answer(BaseModel):
+    """The reply to a free-form question. Filed alongside an IncidentReport only when the agent finds a real problem."""
+
+    answer: str
+    evidence: list[Evidence]
+    knowledge_sources: list[str]
+    confidence: Confidence
+    insufficient_evidence: bool
+    related_incident_id: str | None = None
+
+
+class Notification(BaseModel):
+    """A message the agent writes for a case. The backend deduplicates and rate-limits it before sending."""
+
+    title: str
+    severity: Severity
+    problem: str
+    proposed_fix: str | None = None
+    incident_id: str | None = None
+    action_ids: list[str] = []  # pending proposals the message asks the reader to approve or reject

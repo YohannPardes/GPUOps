@@ -11,6 +11,8 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
+from gpuops.decisions.base import DecisionModel
+from gpuops.domain.agent import AgentLimits
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.base import CloudProvider
@@ -29,13 +31,8 @@ class Dependencies:
     embedder: Embedder
     vector_store: VectorStore
     clock: Callable[[], datetime]
+    decisions: DecisionModel  # Jev, or the chat LLM when Jev has no key
     cloud_providers: dict[str, CloudProvider] = field(default_factory=dict)
-
-
-@dataclass
-class AgentLimits:
-    max_tool_calls: int = 8
-    timeout_s: float = 120
 
 
 @dataclass
