@@ -43,6 +43,11 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not integration and not hardware'"  # opt in with: pytest -m integration
+markers = [
+    "integration: talks to a real outside service (cloud provider, Telegram, LLM)",
+    "hardware: needs a real GPU or machine (NVML, SSH)",
+]
 
 # Docling is an optional group: without it installed, its modules are untyped rather than missing
 [[tool.mypy.overrides]]

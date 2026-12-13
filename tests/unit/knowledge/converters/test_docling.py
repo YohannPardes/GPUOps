@@ -1,4 +1,5 @@
-"""Skipped unless the optional docling group is installed (uv sync --group docling). Slow: Docling loads models."""
+"""Opt-in (pytest -m integration) and skipped without the docling group (uv sync --group docling).
+Slow: the first PDF downloads Docling's layout models from Hugging Face."""
 
 from pathlib import Path
 
@@ -6,6 +7,7 @@ import pytest
 
 from gpuops.knowledge.documents import Element
 
+pytestmark = pytest.mark.integration
 pytest.importorskip("docling")
 
 from gpuops.knowledge.converters.docling import DoclingConverter  # noqa: E402  (needs the docling group)
