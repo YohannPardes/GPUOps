@@ -162,7 +162,8 @@ def make_e2e(tmp_path: Path) -> MakeE2E:
             embedder=HashEmbedder(),
             vector_store=InMemoryVectorStore(),
             clock=clock,
-            decisions=UnavailableDecisions(),  # every decision takes its safe default
+            # every answerer is down, so each decision ends on its hard-coded answer or the caller's safe default
+            answerers={name: UnavailableDecisions() for name in ("jev", "llm", "ollama")},
             cloud_providers={
                 "simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, FLEET.gpu_models, clock)
             },
