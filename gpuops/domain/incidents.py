@@ -1,25 +1,14 @@
-"""Anomalies found by the rule engine, and the agent's structured incident report."""
+"""What the agent concludes: an IncidentReport for a problem, an Answer for a question. Both are grounded:
+the backend keeps only evidence and sources that really came from the tools and the knowledge base."""
 
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
 
-Severity = Literal["info", "warning", "critical"]
-Confidence = Literal["low", "medium", "high"]
-Risk = Literal["low", "medium", "high"]
+from gpuops.domain.monitoring import Severity
 
-
-class Anomaly(BaseModel):
-    """A rule that fired. Deterministic: no LLM involved."""
-
-    rule_id: str
-    node_id: str
-    gpu_index: int | None = None
-    severity: Severity
-    started_at: datetime
-    message: str
-    observed: dict[str, float] = {}  # the metric values that triggered it
+Confidence = Literal["low", "medium", "high"]  # an assessment, not a calibrated probability
 
 
 class Evidence(BaseModel):
@@ -28,14 +17,16 @@ class Evidence(BaseModel):
     timestamp: str | None = None
 
 
-class RecoveryAction(BaseModel):
-    action_id: str
-    description: str
-    risk: Risk
-    requires_approval: bool  # the agent's view only: the action policy decides
+class Grounded(BaseModel):
+    """The claims the backend checks, shared by every conclusion of the agent."""
+
+    evidence: list[Evidence]
+    knowledge_sources: list[str]  # knowledge document ids
+    confidence: Confidence
+    insufficient_evidence: bool
 
 
-class IncidentReport(BaseModel):
+class IncidentReport(Grounded):
     incident_id: str
     node_id: str | None = None
     gpu_index: int | None = None
@@ -44,31 +35,12 @@ class IncidentReport(BaseModel):
     symptoms: list[str]
     hypotheses: list[str]
     probable_root_cause: str | None
-    evidence: list[Evidence]
-    confidence: Confidence  # an assessment, not a calibrated probability
-    insufficient_evidence: bool
-    recommended_actions: list[RecoveryAction]
-    knowledge_sources: list[str]
+    action_ids: list[str] = []  # the ActionProposals filed during the investigation
     created_at: datetime | None = None  # set by the backend
 
 
-class Answer(BaseModel):
-    """The reply to a free-form question. Filed alongside an IncidentReport only when the agent finds a real problem."""
+class Answer(Grounded):
+    """The reply to a free-form question. An IncidentReport is filed too only when the agent finds a real problem."""
 
     answer: str
-    evidence: list[Evidence]
-    knowledge_sources: list[str]
-    confidence: Confidence
-    insufficient_evidence: bool
     related_incident_id: str | None = None
-
-
-class Notification(BaseModel):
-    """A message the agent writes for a case. The backend deduplicates and rate-limits it before sending."""
-
-    title: str
-    severity: Severity
-    problem: str
-    proposed_fix: str | None = None
-    incident_id: str | None = None
-    action_ids: list[str] = []  # pending proposals the message asks the reader to approve or reject

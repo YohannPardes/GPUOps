@@ -12,7 +12,7 @@ from gpuops.domain.actions import ActionProposal
 from gpuops.domain.fleet import Gpu, Node
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import Job, JobSpec
-from gpuops.domain.rules import Condition, MonitoringRule
+from gpuops.domain.monitoring import Condition, MonitoringRule
 from gpuops.storage import sqlite
 from gpuops.storage.base import ActionStore, IncidentStore, JobStore, MetricsStore, NodeStore, RuleStore
 from tests.modules.samples import batch
@@ -92,7 +92,7 @@ def test_prune_deletes_old_samples_only(open_store: Callable[[type], Any]) -> No
 
 
 def node(node_id: str, status: str = "online") -> Node:
-    return Node(id=node_id, kind="local", status=status, gpus=[Gpu(node_id=node_id, index=0, model="rtx-5090")])
+    return Node(id=node_id, kind="local", status=status, gpus=[Gpu(index=0, model="rtx-5090")])
 
 
 def test_nodes_are_upserted_by_id_and_survive_a_restart(open_store: Callable[[type], Any]) -> None:
@@ -136,7 +136,6 @@ def report(incident_id: str, created_at: datetime) -> IncidentReport:
         evidence=[],
         confidence="low",
         insufficient_evidence=True,
-        recommended_actions=[],
         knowledge_sources=[],
         created_at=created_at,
     )

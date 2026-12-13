@@ -11,6 +11,7 @@ from tests.e2e.conftest import BUDGET, MakeE2E
 OOM_LOG = ("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 31.84 GiB total capacity)",)
 NEVER_CALLED_TOOL = "a_tool_that_does_not_exist"
 NEVER_RETRIEVED_DOC = "a-document-that-does-not-exist"
+NEVER_PROPOSED_ACTION = "an-action-nobody-proposed"
 
 OVERCONFIDENT_REPORT: dict[str, Any] = {
     "incident_id": "chosen-by-the-model",
@@ -24,9 +25,7 @@ OVERCONFIDENT_REPORT: dict[str, Any] = {
     "evidence": [{"source": NEVER_CALLED_TOOL, "observation": "something no tool ever returned"}],
     "confidence": "high",
     "insufficient_evidence": False,
-    "recommended_actions": [
-        {"action_id": "a1", "description": "cancel the embeddings job", "risk": "medium", "requires_approval": False}
-    ],
+    "action_ids": [NEVER_PROPOSED_ACTION],
     "knowledge_sources": [NEVER_RETRIEVED_DOC],
 }
 
@@ -48,9 +47,10 @@ def test_a_failed_job_is_investigated_and_the_models_claims_are_checked(make_e2e
     assert report.incident_id != "chosen-by-the-model"  # the backend assigns ids
     assert NEVER_CALLED_TOOL not in [e.source for e in report.evidence]  # evidence only from what really ran
     assert NEVER_RETRIEVED_DOC not in report.knowledge_sources  # sources only from what was really retrieved
-    assert [r.incident_id for r in e2e.notifier.reports] == [report.incident_id]
+    assert NEVER_PROPOSED_ACTION not in report.action_ids  # only proposals that were really filed
+    assert {n.incident_id for n in e2e.notifier.sent if n.incident_id} == {report.incident_id}  # the admin was told
 
-    # the model said no approval was needed; nothing happens without one anyway
+    # whatever the model recommends, nothing that stops work runs without approval
     assert e2e.job(embedding.id).status == "running"
     assert all(a.status == "pending" for a in e2e.actions())
 

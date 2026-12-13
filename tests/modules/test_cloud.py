@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import pytest
 
-from gpuops.domain.fleet import GpuModel, GpuRequirement, SimulatedOffer
+from gpuops.domain.fleet import GpuModel, GpuOffer, GpuRequirement
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from tests.fakes import FakeClock
@@ -15,9 +15,9 @@ CATALOG = {
     "a100-80gb": GpuModel(name="NVIDIA A100 80GB", vram_gb=80, power_limit_w=400),
 }
 OFFERS = [
-    SimulatedOffer(model="a100-80gb", gpus=2, cost_per_hour=3.2),
-    SimulatedOffer(model="rtx-4090", gpus=1, cost_per_hour=0.7),
-    SimulatedOffer(model="a100-80gb", gpus=1, cost_per_hour=1.6),
+    GpuOffer(model="a100-80gb", gpus=2, cost_per_hour=3.2),
+    GpuOffer(model="rtx-4090", gpus=1, cost_per_hour=0.7),
+    GpuOffer(model="a100-80gb", gpus=1, cost_per_hour=1.6),
 ]
 
 

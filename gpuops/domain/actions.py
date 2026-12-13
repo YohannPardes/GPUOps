@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
-Permission = Literal["read", "write", "controlled", "approval", "external"]
+Permission = Literal["auto", "approval"]  # "approval": a person must approve it before it runs
 ActionKind = Literal[
     "schedule_job",
     "cancel_job",

@@ -4,5 +4,5 @@ from gpuops.domain.actions import ActionKind, Permission
 
 
 def permission_for(kind: ActionKind) -> Permission:
-    """ "approval" means a person must approve it before it runs."""
+    """Whether a person must approve this kind of action before it runs."""
     raise NotImplementedError

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, status
 
 from gpuops.api.schemas import FromText
-from gpuops.domain.rules import MonitoringRule
+from gpuops.domain.monitoring import MonitoringRule
 
 router = APIRouter(prefix="/api/rules", tags=["rules"])
 

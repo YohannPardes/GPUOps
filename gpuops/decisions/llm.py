@@ -2,22 +2,17 @@
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from gpuops.decisions.base import DecisionModel
 from gpuops.domain.decisions import Decision, Question
 from gpuops.llm.base import LlmProvider
 
 
-class LlmAnswer(BaseModel):
-    value: bool | str | float
-    confidence: float = Field(ge=0, le=1)
-
-
 class LlmDecisions(BaseModel):
-    """The structured output asked of the chat model."""
+    """The structured output asked of the chat model: one Decision per question key."""
 
-    answers: dict[str, LlmAnswer]
+    answers: dict[str, Decision]
 
 
 class LlmDecisionModel(DecisionModel):

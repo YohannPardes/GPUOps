@@ -35,7 +35,7 @@ def test_a_node_that_stops_reporting_goes_offline_and_alerts_once(make_e2e: Make
     e2e = make_e2e()
     e2e.push_for(seconds=10)
     e2e.settle()
-    assert e2e.notifier.alerts == []  # healthy node: nothing to say
+    assert e2e.notifier.sent == []  # healthy node: nothing to say
 
     e2e.clock.advance(FLEET.defaults.heartbeat_timeout_s + 5)
     e2e.settle()
@@ -43,5 +43,5 @@ def test_a_node_that_stops_reporting_goes_offline_and_alerts_once(make_e2e: Make
     e2e.settle()  # still silent: the same problem must not alert twice
 
     assert e2e.node("workstation").status == "offline"  # type: ignore[union-attr]
-    assert len([a for a in e2e.notifier.alerts if a.node_id == "workstation"]) == 1
+    assert len([n for n in e2e.notifier.sent if n.rule_id and n.node_id == "workstation"]) == 1
     assert e2e.llm.calls == 0

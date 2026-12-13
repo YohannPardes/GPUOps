@@ -3,16 +3,14 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from gpuops.domain.fleet import CloudOffer, GpuModel, GpuRequirement, Node, SimulatedOffer
+from gpuops.domain.fleet import CloudOffer, GpuModel, GpuOffer, GpuRequirement, Node
 from gpuops.fleet.cloud.base import CloudProvider
 
 
 class SimulatedProvider(CloudProvider):
     name = "simulated"
 
-    def __init__(
-        self, offers: list[SimulatedOffer], catalog: dict[str, GpuModel], clock: Callable[[], datetime]
-    ) -> None:
+    def __init__(self, offers: list[GpuOffer], catalog: dict[str, GpuModel], clock: Callable[[], datetime]) -> None:
         self._offers = offers
         self._catalog = catalog  # the fleet.yaml GPU models, for VRAM
         self._clock = clock

@@ -38,7 +38,7 @@ def test_a_plain_language_rule_fires_later_without_calling_the_llm(make_e2e: Mak
     e2e.push_for(seconds=330, util=23.0, cpu=97.0)
     e2e.settle()
 
-    fired = [a for a in e2e.notifier.alerts if a.rule_id == rule["id"]]
+    fired = [n for n in e2e.notifier.sent if n.rule_id == rule["id"]]
     assert len(fired) == 1
     assert fired[0].node_id == "workstation"
     assert e2e.llm.calls == calls_to_draft  # the rule engine itself never calls the LLM
