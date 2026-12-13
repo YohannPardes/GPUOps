@@ -3,11 +3,14 @@
 import hashlib
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import BaseModel, ValidationError
 
 from gpuops.domain.actions import ActionProposal
 from gpuops.domain.incidents import Anomaly, IncidentReport
@@ -47,33 +50,75 @@ class RecordingNotifier(Notifier):
         self.approvals.append(proposal)
 
 
-def tool_call(tool: str, /, **args: Any) -> AIMessage:
-    """An AI message asking for one tool call. Structured output is a tool call named after the schema."""
-    return AIMessage(content="", tool_calls=[{"name": tool, "args": args, "id": f"call-{tool}"}])
+class _Counter:
+    def __init__(self) -> None:
+        self.value = 0
 
 
-class _ScriptedChatModel(GenericFakeChatModel):
-    """Replays the scripted messages in order, whatever the prompt, and accepts any tools."""
+class _ContractChatModel(BaseChatModel):
+    """Knows nothing about prompts, tool names or call order: it only follows the chat model contract.
 
-    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "_ScriptedChatModel":  # type: ignore[override]
-        return self
+    - Structured output: answers with the first canned answer that validates against the requested schema
+      (keys the schema doesn't have are dropped), or raises like a model that can't produce one.
+    - Free text with tools bound: either stops at once, or keeps asking for a tool forever.
+    """
+
+    answers: list[dict[str, Any]]
+    keeps_calling_tools: bool
+    counter: _Counter
+    tool_names: list[str] = []
+
+    @property
+    def _llm_type(self) -> str:
+        return "contract-fake"
+
+    def _generate(
+        self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kw: Any
+    ) -> ChatResult:
+        self.counter.value += 1
+        if self.keeps_calling_tools and self.tool_names:
+            message = AIMessage(content="", tool_calls=[{"name": self.tool_names[0], "args": {}, "id": "call"}])
+        else:
+            message = AIMessage(content="I can't tell.")
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "_ContractChatModel":
+        names = [convert_to_openai_tool(t)["function"]["name"] for t in tools]
+        return self.model_copy(update={"tool_names": names})
+
+    def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
+        def answer(_: Any) -> BaseModel:
+            self.counter.value += 1
+            if not self.answers:
+                raise ValueError("the model gave no structured answer")
+            error: ValidationError | None = None
+            for payload in self.answers:
+                try:
+                    fields = {k: v for k, v in payload.items() if k in schema.model_fields}
+                    return cast(BaseModel, schema.model_validate(fields))
+                except ValidationError as e:
+                    error = e
+            raise error  # type: ignore[misc]
+
+        return RunnableLambda(answer)
 
 
-class ScriptedLlm(LlmProvider):
-    """An LLM that answers with a fixed script. `calls` counts the answers given."""
+class FakeLlm(LlmProvider):
+    """An LLM for contract tests. `answers` are what it says when asked for structured output.
+    With keeps_calling_tools it never concludes, to exercise the agent's budget. `calls` counts every call."""
 
-    def __init__(self, script: list[AIMessage]) -> None:
-        self.script = list(script)
-        self.calls = 0
+    def __init__(self, answers: list[dict[str, Any]] | None = None, keeps_calling_tools: bool = False) -> None:
+        self._counter = _Counter()
+        self._model = _ContractChatModel(
+            answers=answers or [], keeps_calling_tools=keeps_calling_tools, counter=self._counter
+        )
+
+    @property
+    def calls(self) -> int:
+        return self._counter.value
 
     def chat_model(self) -> BaseChatModel:
-        def replay() -> Any:
-            for message in self.script:
-                self.calls += 1
-                yield message
-            raise AssertionError("the LLM was called more often than the script allows")
-
-        return _ScriptedChatModel(messages=replay())
+        return self._model
 
 
 class HashEmbedder(Embedder):

@@ -1,6 +1,10 @@
-"""End-to-end harness: the whole control plane through its HTTP API, with fakes only at the edges
-(LLM, Telegram, cloud provider, clock). Node agents are played by the test, which pushes telemetry
-and reports job results the way a real node agent would."""
+"""End-to-end contract tests: the whole control plane through its HTTP API, with fakes only at the edges
+(LLM, Telegram, cloud provider, clock). The test plays the node agents, pushing telemetry and reporting jobs
+the way a real one would.
+
+Tests depend only on the API contract (routes, status codes, the models in gpuops/api/schemas.py and
+gpuops/domain/) and on fleet.yaml, never on how the system is built inside: not on tool names, prompts,
+the order of work within a cycle, or how many cycles something takes."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -9,60 +13,46 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
 
+from gpuops.api.schemas import Assignment, NodeView
 from gpuops.container import AgentLimits, Dependencies, System, build_system
+from gpuops.domain.actions import ActionProposal
 from gpuops.domain.fleet import FleetConfig
-from gpuops.domain.knowledge import Chunk, DocMetadata
+from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.jobs import Job
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from gpuops.knowledge.vector_store import InMemoryVectorStore
-from tests.fakes import FakeClock, HashEmbedder, RecordingNotifier, ScriptedLlm
+from tests.fakes import FakeClock, FakeLlm, HashEmbedder, RecordingNotifier
 
 TOKEN = "e2e-collector-token-0123"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
+FLEET = FleetConfig.model_validate(yaml.safe_load((Path(__file__).parent / "fleet.yaml").read_text()))
+LIMITS = AgentLimits(max_tool_calls=4)
 MB_PER_GB = 1024
+SETTLE_CYCLES = 3  # enough for any chain of work (approve -> run action -> place) to finish
 
-FLEET = {
-    "gpu_models": {
-        "rtx-5090": {"name": "NVIDIA GeForce RTX 5090", "vram_gb": 32, "power_limit_w": 575},
-        "a100-80gb": {"name": "NVIDIA A100 80GB", "vram_gb": 80, "power_limit_w": 400},
-    },
-    "defaults": {"vram_reserve_gb": 2, "heartbeat_timeout_s": 15},
-    "nodes": [{"id": "workstation", "kind": "local", "source": "nvml", "gpus": [{"index": 0, "model": "rtx-5090"}]}],
-    "cloud": {
-        "max_nodes": 1,
-        "max_cost_per_hour": 3.0,
-        "idle_stop_minutes": 15,
-        "providers": {"simulated": {"offers": [{"model": "a100-80gb", "gpus": 1, "cost_per_hour": 1.6}]}},
-    },
-}
-
-OOM_RUNBOOK = Chunk(
-    id="runbook-cuda-oom#0",
-    text="CUDA out of memory: check concurrent workloads on the GPU, reduce batch size or reschedule exclusively.",
-    metadata=DocMetadata(doc_id="runbook-cuda-oom", kind="runbook", source="internal", title="CUDA OOM runbook"),
-)
-
-
-MakeE2E = Callable[[list[AIMessage]], "E2E"]
+MakeE2E = Callable[..., "E2E"]
 
 
 @dataclass
 class E2E:
-    """What a test drives: the API client, the system's tick, and the fakes it can inspect."""
+    """What a test drives: the API client, the system's cycles, and the fakes it can inspect."""
 
     client: TestClient
     system: System
     clock: FakeClock
     notifier: RecordingNotifier
-    llm: ScriptedLlm
+    llm: FakeLlm
 
-    def tick(self) -> None:
-        self.system.tick()
+    def settle(self) -> None:
+        """Let the background loop run a few cycles without time passing."""
+        for _ in range(SETTLE_CYCLES):
+            self.system.tick()
 
     def push(self, node_id: str = "workstation", **overrides: Any) -> None:
-        """One telemetry tick from a node, as its node agent would send it. Healthy values unless overridden."""
+        """One telemetry sample from a node, as its node agent would send it. Healthy values unless overridden."""
         response = self.client.post("/api/telemetry", json=telemetry(node_id, self.clock(), **overrides), headers=AUTH)
         assert response.status_code == 204, response.text
 
@@ -72,14 +62,18 @@ class E2E:
             self.push(node_id, **overrides)
             self.clock.advance(every_s)
 
-    def submit(self, **spec: Any) -> dict[str, Any]:
+    def submit(self, **spec: Any) -> Job:
         body = {"name": "job", "command": ["python", "train.py"], **spec}
         response = self.client.post("/api/jobs", json=body)
         assert response.status_code == 201, response.text
-        return dict(response.json())
+        return Job.model_validate(response.json())
 
-    def job(self, job_id: str) -> dict[str, Any]:
-        return dict(self.client.get(f"/api/jobs/{job_id}").json())
+    def job(self, job_id: str) -> Job:
+        return Job.model_validate(self.client.get(f"/api/jobs/{job_id}").json())
+
+    def assignments(self, node_id: str) -> list[Assignment]:
+        response = self.client.get(f"/api/nodes/{node_id}/assignments", headers=AUTH)
+        return [Assignment.model_validate(a) for a in response.json()]
 
     def report_job(
         self, node_id: str, job_id: str, status: str, exit_code: int | None = None, logs: tuple[str, ...] = ()
@@ -88,11 +82,18 @@ class E2E:
         response = self.client.post(f"/api/nodes/{node_id}/jobs/{job_id}/status", json=body, headers=AUTH)
         assert response.status_code == 204, response.text
 
-    def node(self, node_id: str) -> dict[str, Any] | None:
-        return next((n for n in self.client.get("/api/fleet").json() if n["id"] == node_id), None)
+    def fleet(self) -> list[NodeView]:
+        return [NodeView.model_validate(n) for n in self.client.get("/api/fleet").json()]
 
-    def actions(self, status: str | None = None) -> list[dict[str, Any]]:
-        return list(self.client.get("/api/actions", params={"status": status} if status else {}).json())
+    def node(self, node_id: str) -> NodeView | None:
+        return next((n for n in self.fleet() if n.id == node_id), None)
+
+    def incidents(self) -> list[IncidentReport]:
+        return [IncidentReport.model_validate(i) for i in self.client.get("/api/incidents").json()]
+
+    def actions(self, status: str | None = None) -> list[ActionProposal]:
+        response = self.client.get("/api/actions", params={"status": status} if status else {})
+        return [ActionProposal.model_validate(a) for a in response.json()]
 
 
 def telemetry(node_id: str, at: datetime, **o: Any) -> dict[str, Any]:
@@ -113,30 +114,25 @@ def telemetry(node_id: str, at: datetime, **o: Any) -> dict[str, Any]:
             }
         ],
         "system": {"cpu_pct": o.get("cpu", 35.0), "ram_used_mb": 20000.0, "ram_total_mb": 65536.0},
-        "processes": o.get("processes", []),
+        "processes": [],
     }
 
 
 @pytest.fixture
-def make_e2e(tmp_path: Path) -> "MakeE2E":
-    """Builds the system around a scripted LLM. A test passes the LLM answers it expects to be asked for."""
+def make_e2e(tmp_path: Path) -> MakeE2E:
+    """Builds the system around a FakeLlm; keyword arguments go to FakeLlm."""
 
-    def make(script: list[AIMessage]) -> E2E:
-        # implementations that are not written yet are imported here, so each test fails on its own
-
-        fleet = FleetConfig.model_validate(FLEET)
-        clock, notifier, llm, embedder = FakeClock(), RecordingNotifier(), ScriptedLlm(script), HashEmbedder()
-        store = InMemoryVectorStore()
-        store.upsert([OOM_RUNBOOK], embedder.embed([OOM_RUNBOOK.text]))
+    def make(**llm: Any) -> E2E:
+        clock, notifier, fake_llm = FakeClock(), RecordingNotifier(), FakeLlm(**llm)
         deps = Dependencies(
-            llm=llm,
+            llm=fake_llm,
             notifier=notifier,
-            embedder=embedder,
-            vector_store=store,
+            embedder=HashEmbedder(),
+            vector_store=InMemoryVectorStore(),
             clock=clock,
-            cloud_providers={"simulated": SimulatedProvider(fleet.cloud.providers["simulated"].offers, clock)},
+            cloud_providers={"simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, clock)},
         )
-        system = build_system(fleet, tmp_path / "gpuops.db", TOKEN, deps, AgentLimits(max_tool_calls=4))
-        return E2E(TestClient(system.api), system, clock, notifier, llm)
+        system = build_system(FLEET, tmp_path / "gpuops.db", TOKEN, deps, LIMITS)
+        return E2E(TestClient(system.api), system, clock, notifier, fake_llm)
 
     return make

@@ -26,8 +26,9 @@ class Condition(BaseModel):
     for_s: float = Field(default=0, ge=0)  # must hold this long before it counts
 
 
-class MonitoringRule(BaseModel):
-    id: str
+class RuleDraft(BaseModel):
+    """What the LLM drafts from a plain-language request; the backend adds the rest."""
+
     name: str
     conditions: list[Condition] = Field(min_length=1)  # all must hold
     node_id: str | None = None  # None: every node
@@ -36,4 +37,8 @@ class MonitoringRule(BaseModel):
     severity: Severity
     action: Literal["notify", "investigate"]
     cooldown_s: float = Field(default=600, ge=0)
+
+
+class MonitoringRule(RuleDraft):
+    id: str
     created_by: Literal["builtin", "user"]
