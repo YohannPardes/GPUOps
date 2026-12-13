@@ -18,10 +18,10 @@ def test_jobs_run_queue_or_are_rejected_by_free_vram(make_e2e: MakeE2E) -> None:
     assert e2e.job(too_big.id).status == "rejected"
 
     # the node agent picks up its assignment and later reports the job done
-    [assignment] = e2e.assignments("workstation")
+    [assignment] = e2e.orders("workstation").start
     assert assignment.job_id == first.id
     assert assignment.gpu_indices == [0]
-    e2e.report_job("workstation", first.id, "running")
+    e2e.start(first.id)
     e2e.report_job("workstation", first.id, "succeeded", exit_code=0)
     e2e.settle()
 
@@ -55,7 +55,7 @@ def test_a_job_too_big_for_local_gpus_bursts_to_cloud_only_after_approval(make_e
     e2e.push(node_id=cloud.id, vram_used_gb=0.5, vram_total_gb=FLEET.gpu_models["a100-80gb"].vram_gb)
     e2e.settle()
     assert e2e.job(job.id).status == "assigned"
-    assert [a.job_id for a in e2e.assignments(cloud.id)] == [job.id]
+    assert [a.job_id for a in e2e.orders(cloud.id).start] == [job.id]
 
 
 def test_a_cloud_job_over_its_cost_cap_is_rejected_without_asking(make_e2e: MakeE2E) -> None:
