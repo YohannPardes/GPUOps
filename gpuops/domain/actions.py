@@ -1,0 +1,30 @@
+"""Actions the agent can propose. The backend's policy, not the LLM, decides whether they need approval."""
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel
+
+Permission = Literal["read", "write", "controlled", "approval", "external"]
+ActionKind = Literal[
+    "schedule_job",
+    "cancel_job",
+    "move_job",
+    "provision_node",
+    "stop_node",
+    "create_monitoring_rule",
+    "send_notification",
+]
+ApprovalStatus = Literal["pending", "approved", "rejected", "executed", "failed"]
+
+
+class ActionProposal(BaseModel):
+    id: str
+    kind: ActionKind
+    params: dict[str, Any]
+    reason: str
+    incident_id: str | None = None
+    permission: Permission  # set by the policy
+    status: ApprovalStatus
+    idempotency_key: str  # the same proposal is executed at most once
+    created_at: datetime

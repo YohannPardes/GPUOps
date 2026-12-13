@@ -1,0 +1,41 @@
+# All the hardware GPUOps manages. The code holds no GPU names or numbers: they all come from here.
+
+gpu_models:                    # spec catalog, referenced by name below
+  rtx-5090:  {name: NVIDIA GeForce RTX 5090, vram_gb: 32, power_limit_w: 575}
+  rtx-4090:  {name: NVIDIA GeForce RTX 4090, vram_gb: 24, power_limit_w: 450}
+  a100-80gb: {name: NVIDIA A100 80GB, vram_gb: 80, power_limit_w: 400}
+  h100-80gb: {name: NVIDIA H100 80GB, vram_gb: 80, power_limit_w: 700}
+
+defaults:
+  vram_reserve_gb: 2           # kept free on every GPU
+  heartbeat_timeout_s: 15      # no telemetry for this long: the node is down
+
+nodes:                         # machines you own
+  - id: workstation
+    kind: local
+    source: nvml               # nvml | ssh | replay
+    os: windows
+    gpus:
+      - {index: 0, model: rtx-5090}
+  - id: lab-server             # example of an SSH node, off for now
+    kind: local
+    source: ssh
+    ssh: {host: 10.0.0.12, user: gpuops, key_file: ~/.ssh/gpuops}
+    enabled: false
+    gpus:
+      - {index: 0, model: rtx-4090}
+      - {index: 1, model: rtx-4090}
+
+cloud:                         # limits for nodes rented at runtime
+  max_nodes: 2
+  max_cost_per_hour: 3.0       # USD, all cloud nodes together
+  idle_stop_minutes: 15
+  providers:
+    runpod:
+      enabled: true
+      allowed_models: [rtx-4090, a100-80gb, h100-80gb]
+    simulated:                 # for demos and evaluation; prices are made up
+      enabled: true
+      offers:
+        - {model: a100-80gb, gpus: 1, cost_per_hour: 1.6}
+        - {model: h100-80gb, gpus: 2, cost_per_hour: 5.0}
