@@ -19,8 +19,10 @@ class DocMetadata(BaseModel):
 
 class Chunk(BaseModel):
     id: str
-    text: str
+    text: str  # starts with its heading path, so it reads (and embeds) on its own
     metadata: DocMetadata
+    heading_path: tuple[str, ...] = ()  # ("RB-101: Disk full", "4. Diagnosis", "4.1 Find what uses space")
+    page: int | None = None  # page of the chunk's first element, when the format has pages
 
 
 class Hit(BaseModel):

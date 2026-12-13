@@ -9,6 +9,8 @@ dependencies = [
     "langchain-core>=1.0",
     "fastapi>=0.168",
     "pyyaml>=6",
+    "qdrant-client>=1.12",
+    "httpx>=0.28",
 ]
 
 [dependency-groups]
@@ -16,8 +18,10 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
     "mypy>=1.11",
-    "httpx>=0.28",
     "types-pyyaml>=6.0.12.20261206",
+]
+docling = [
+    "docling>=2.60",
 ]
 
 [tool.uv]
@@ -44,3 +48,8 @@ markers = [
     "integration: talks to a real outside service (cloud provider, Telegram, LLM)",
     "hardware: needs a real GPU or machine (NVML, SSH)",
 ]
+
+# Docling is an optional group: without it installed, its modules are untyped rather than missing
+[[tool.mypy.overrides]]
+module = ["docling.*", "docling_core.*"]
+ignore_missing_imports = true
