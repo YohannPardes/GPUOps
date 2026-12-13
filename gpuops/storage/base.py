@@ -1,4 +1,5 @@
-"""Storage interfaces, one per kind of record. SQLite implementations live in storage/sqlite/."""
+"""Storage interfaces, one per kind of record. The SQLite implementations are in storage/sqlite.py.
+save and upsert replace a record with the same id."""
 
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -20,10 +21,15 @@ class MetricsStore(ABC):
         """The newest batch received from the node."""
 
     @abstractmethod
+    def recent(self, node_id: str, since: datetime) -> list[TelemetryBatch]:
+        """Raw batches collected at or after `since`, oldest first. What the rule engine reads."""
+
+    @abstractmethod
     def gpu_history(
         self, node_id: str, gpu_index: int, since: datetime, until: datetime, step_s: int
     ) -> list[GpuPoint]:
-        """Samples of one GPU grouped into buckets of step_s seconds."""
+        """Samples of one GPU in [since, until] grouped into buckets of step_s seconds, oldest first.
+        Each point holds the bucket's averages and maxima; empty buckets are left out."""
 
     @abstractmethod
     def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]: ...
@@ -63,7 +69,8 @@ class IncidentStore(ABC):
     def get(self, incident_id: str) -> IncidentReport | None: ...
 
     @abstractmethod
-    def list(self, since: datetime | None = None) -> list[IncidentReport]: ...
+    def list(self, since: datetime | None = None) -> list[IncidentReport]:
+        """Newest first, by created_at."""
 
 
 class RuleStore(ABC):

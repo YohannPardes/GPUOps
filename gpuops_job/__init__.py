@@ -11,7 +11,9 @@ A job that never calls checkpoint() is simply waited for.
 """
 
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 # Set by the node agent when it starts the job.
 STOP_FILE_ENV = "GPUOPS_STOP_FILE"  # appears when the control plane asks the job to stop
@@ -21,12 +23,26 @@ RESUME_DIR_ENV = "GPUOPS_RESUME_DIR"  # the same folder on every run of the job
 CHECKPOINTED_EXIT_CODE = 75  # "saved and stopped on request": the node agent reports it as checkpointed
 
 
+class JobState(NamedTuple):
+    """What the job last recorded in its state file."""
+
+    progress: float | None = None
+    checkpoint_at: datetime | None = None
+
+
 def checkpoint(save_and_stop: Callable[[], None], progress: float | None = None) -> None:
-    """Call at every point where the job could stop safely. Records progress; if a stop was requested,
-    calls save_and_stop and exits with CHECKPOINTED_EXIT_CODE."""
+    """Call at every point where the job could stop safely. Records progress and the checkpoint time in the
+    state file; if a stop was requested, calls save_and_stop and exits with CHECKPOINTED_EXIT_CODE.
+    Outside GPUOps (no environment set) it does nothing, so the script still runs on its own."""
     raise NotImplementedError
 
 
 def resume_dir() -> Path:
-    """Where to save and load checkpoints. Load from it at start-up when it holds one."""
+    """Where to save and load checkpoints; it exists. Load from it at start-up when it holds one.
+    Outside GPUOps it is ./checkpoints."""
+    raise NotImplementedError
+
+
+def read_state(path: Path) -> JobState:
+    """For the node agent: the job's state file, or an empty JobState if it doesn't exist yet."""
     raise NotImplementedError

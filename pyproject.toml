@@ -8,6 +8,7 @@ dependencies = [
     "pydantic>=2.14",
     "langchain-core>=1.0",
     "fastapi>=0.168",
+    "pyyaml>=6",
 ]
 
 [dependency-groups]
@@ -16,7 +17,6 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "httpx>=0.28",
-    "pyyaml>=6",
     "types-pyyaml>=6.0.12.20261206",
 ]
 
@@ -39,3 +39,8 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-m 'not integration and not hardware'"  # opt in with: pytest -m integration
+markers = [
+    "integration: talks to a real outside service (cloud provider, Telegram, LLM)",
+    "hardware: needs a real GPU or machine (NVML, SSH)",
+]

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 # "stopping": asked to stop at its next checkpoint. A job that checkpointed goes back to "queued".
 JobStatus = Literal["queued", "assigned", "running", "stopping", "succeeded", "failed", "cancelled", "rejected"]
+RunState = Literal["running", "checkpointed", "succeeded", "failed"]  # a job's process, as its node sees it
 PlacementDecision = Literal["run", "preempt", "queue", "reject"]
 
 MIN_IMPORTANCE = 0  # always yields: placed last, stopped by anything above it

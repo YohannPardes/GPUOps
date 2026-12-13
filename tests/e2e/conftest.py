@@ -155,7 +155,9 @@ def make_e2e(tmp_path: Path) -> MakeE2E:
             embedder=HashEmbedder(),
             vector_store=InMemoryVectorStore(),
             clock=clock,
-            cloud_providers={"simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, clock)},
+            cloud_providers={
+                "simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, FLEET.gpu_models, clock)
+            },
         )
         system = build_system(FLEET, tmp_path / "gpuops.db", TOKEN, deps, LIMITS, SCHEDULING)
         return E2E(TestClient(system.api), system, clock, notifier, fake_llm)
