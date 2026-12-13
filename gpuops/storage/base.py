@@ -1,0 +1,91 @@
+"""Storage interfaces, one per kind of record. SQLite implementations live in storage/sqlite/."""
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+
+from gpuops.domain.actions import ActionProposal, ApprovalStatus
+from gpuops.domain.fleet import Node
+from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.jobs import Job, JobStatus
+from gpuops.domain.rules import MonitoringRule
+from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
+
+
+class MetricsStore(ABC):
+    @abstractmethod
+    def insert(self, batch: TelemetryBatch) -> None: ...
+
+    @abstractmethod
+    def latest(self, node_id: str) -> TelemetryBatch | None:
+        """The newest batch received from the node."""
+
+    @abstractmethod
+    def gpu_history(
+        self, node_id: str, gpu_index: int, since: datetime, until: datetime, step_s: int
+    ) -> list[GpuPoint]:
+        """Samples of one GPU grouped into buckets of step_s seconds."""
+
+    @abstractmethod
+    def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]: ...
+
+    @abstractmethod
+    def prune(self, before: datetime) -> int:
+        """Delete samples older than `before`. Returns how many were deleted."""
+
+
+class NodeStore(ABC):
+    @abstractmethod
+    def upsert(self, node: Node) -> None: ...
+
+    @abstractmethod
+    def get(self, node_id: str) -> Node | None: ...
+
+    @abstractmethod
+    def list(self) -> list[Node]: ...
+
+
+class JobStore(ABC):
+    @abstractmethod
+    def save(self, job: Job) -> None: ...
+
+    @abstractmethod
+    def get(self, job_id: str) -> Job | None: ...
+
+    @abstractmethod
+    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]: ...
+
+
+class IncidentStore(ABC):
+    @abstractmethod
+    def save(self, report: IncidentReport) -> None: ...
+
+    @abstractmethod
+    def get(self, incident_id: str) -> IncidentReport | None: ...
+
+    @abstractmethod
+    def list(self, since: datetime | None = None) -> list[IncidentReport]: ...
+
+
+class RuleStore(ABC):
+    @abstractmethod
+    def save(self, rule: MonitoringRule) -> None: ...
+
+    @abstractmethod
+    def delete(self, rule_id: str) -> None: ...
+
+    @abstractmethod
+    def list(self) -> list[MonitoringRule]: ...
+
+
+class ActionStore(ABC):
+    @abstractmethod
+    def save(self, proposal: ActionProposal) -> None: ...
+
+    @abstractmethod
+    def get(self, proposal_id: str) -> ActionProposal | None: ...
+
+    @abstractmethod
+    def find_by_key(self, idempotency_key: str) -> ActionProposal | None: ...
+
+    @abstractmethod
+    def list(self, statuses: list[ApprovalStatus] | None = None) -> list[ActionProposal]: ...

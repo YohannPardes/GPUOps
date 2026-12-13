@@ -1,0 +1,127 @@
+"""The fleet: GPU models, nodes and their GPUs. FleetConfig is what fleet.yaml holds."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+NodeKind = Literal["local", "cloud"]
+TelemetrySourceKind = Literal["nvml", "ssh", "replay"]
+NodeStatus = Literal["online", "offline", "provisioning", "stopped"]
+
+
+# --- fleet.yaml ---
+
+
+class GpuModel(BaseModel):
+    """One entry of the spec catalog."""
+
+    name: str
+    vram_gb: float = Field(gt=0)
+    power_limit_w: float = Field(gt=0)
+
+
+class GpuSlot(BaseModel):
+    """A GPU of a declared node: its index on the machine and its catalog model."""
+
+    index: int = Field(ge=0)
+    model: str  # key in FleetConfig.gpu_models
+
+
+class SshConfig(BaseModel):
+    host: str
+    user: str
+    key_file: str
+    port: int = 22
+
+
+class NodeConfig(BaseModel):
+    id: str
+    kind: NodeKind
+    source: TelemetrySourceKind
+    os: Literal["windows", "linux"] = "linux"
+    enabled: bool = True
+    ssh: SshConfig | None = None  # required when source is "ssh"
+    replay_file: str | None = None  # required when source is "replay"
+    gpus: list[GpuSlot]
+
+
+class SimulatedOffer(BaseModel):
+    model: str
+    gpus: int = Field(ge=1)
+    cost_per_hour: float = Field(ge=0)
+
+
+class CloudProviderConfig(BaseModel):
+    enabled: bool = True
+    allowed_models: list[str] = []
+    offers: list[SimulatedOffer] = []  # simulated provider only
+
+
+class CloudConfig(BaseModel):
+    max_nodes: int = Field(ge=0)
+    max_cost_per_hour: float = Field(ge=0)  # USD, all cloud nodes together
+    idle_stop_minutes: int = Field(gt=0)
+    providers: dict[str, CloudProviderConfig] = {}
+
+
+class FleetDefaults(BaseModel):
+    vram_reserve_gb: float = Field(ge=0)
+    heartbeat_timeout_s: float = Field(gt=0)
+
+
+class FleetConfig(BaseModel):
+    gpu_models: dict[str, GpuModel]
+    defaults: FleetDefaults
+    nodes: list[NodeConfig]
+    cloud: CloudConfig
+
+
+# --- runtime ---
+
+
+class Gpu(BaseModel):
+    node_id: str
+    index: int
+    model: str
+
+
+class Node(BaseModel):
+    """A node as the control plane knows it: declared in fleet.yaml, or rented from a cloud provider."""
+
+    id: str
+    kind: NodeKind
+    provider: str | None = None  # cloud only, e.g. "runpod"
+    cost_per_hour: float = 0.0
+    status: NodeStatus
+    last_seen: datetime | None = None
+    gpus: list[Gpu]
+
+
+class GpuState(BaseModel):
+    """What placement needs to know about one GPU right now."""
+
+    node_id: str
+    gpu_index: int
+    node_kind: NodeKind
+    vram_total_gb: float
+    vram_used_gb: float  # measured
+    vram_committed_gb: float  # sum of the estimates of jobs placed on it
+    cost_per_hour: float = 0.0
+    online: bool
+
+
+class GpuRequirement(BaseModel):
+    min_vram_gb: float = Field(gt=0)
+    gpus: int = Field(default=1, ge=1)
+    models: list[str] = []  # empty: any model
+    max_cost_per_hour: float | None = None
+
+
+class CloudOffer(BaseModel):
+    provider: str
+    offer_id: str
+    model: str
+    gpus: int
+    cost_per_hour: float
+    region: str | None = None
