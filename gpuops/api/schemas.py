@@ -5,11 +5,11 @@ ActionProposal); the views here combine several records or hide what a client sh
 """
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from gpuops.domain.fleet import NodeKind, NodeStatus
+from gpuops.domain.jobs import Job, RunState
 
 # --- node agent ---
 
@@ -20,14 +20,31 @@ class Assignment(BaseModel):
     job_id: str
     command: list[str]
     gpu_indices: list[int]
+    resume: bool = False  # the job ran before and checkpointed: it should load its checkpoint
+
+
+class NodeOrders(BaseModel):
+    """What a node agent must do now: start these jobs, and ask these to stop at their next checkpoint."""
+
+    start: list[Assignment] = []
+    stop: list[str] = []  # job ids
 
 
 class JobStatusReport(BaseModel):
-    """What a node agent reports about a job it runs."""
+    """What a node agent reports about a job it runs. It may report a running job again to update progress."""
 
-    status: Literal["running", "succeeded", "failed"]
+    status: RunState  # checkpointed: saved and exited on request
     exit_code: int | None = None
     log_tail: list[str] = []  # the last lines of output, kept for investigations
+    progress: float | None = Field(default=None, ge=0, le=1)
+    checkpoint_at: datetime | None = None  # when the job last reached a checkpoint
+
+
+class JobView(Job):
+    """A job with the estimates computed when it is read."""
+
+    next_checkpoint_in_s: float | None = None  # from the average gap between its checkpoints, or the spec's hint
+    remaining_s: float | None = None  # from its progress rate
 
 
 # --- fleet ---

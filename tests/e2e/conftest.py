@@ -16,12 +16,12 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from gpuops.api.schemas import Assignment, NodeView
+from gpuops.api.schemas import JobView, NodeOrders, NodeView
 from gpuops.container import AgentLimits, Dependencies, System, build_system
 from gpuops.domain.actions import ActionProposal
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.incidents import IncidentReport
-from gpuops.domain.jobs import Job
+from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from gpuops.knowledge.vector_store import InMemoryVectorStore
 from tests.fakes import FakeClock, FakeLlm, HashEmbedder, RecordingNotifier
@@ -30,6 +30,9 @@ TOKEN = "e2e-collector-token-0123"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 FLEET = FleetConfig.model_validate(yaml.safe_load((Path(__file__).parent / "fleet.yaml").read_text()))
 LIMITS = AgentLimits(max_tool_calls=4)
+SCHEDULING = SchedulingConfig(
+    spare_if_progress_at_least=0.8, spare_if_remaining_under_minutes=60, resume_protection_minutes=10
+)
 MB_PER_GB = 1024
 SETTLE_CYCLES = 3  # enough for any chain of work (approve -> run action -> place) to finish
 
@@ -62,23 +65,45 @@ class E2E:
             self.push(node_id, **overrides)
             self.clock.advance(every_s)
 
-    def submit(self, **spec: Any) -> Job:
+    def wait(self, minutes: float) -> None:
+        """Time passes; the node agents keep reporting, so no node goes silent."""
+        self.clock.advance(minutes * 60)
+        for node in self.fleet():
+            if node.status == "online":
+                self.push(node.id)
+
+    def submit(self, **spec: Any) -> JobView:
         body = {"name": "job", "command": ["python", "train.py"], **spec}
         response = self.client.post("/api/jobs", json=body)
         assert response.status_code == 201, response.text
-        return Job.model_validate(response.json())
+        return JobView.model_validate(response.json())
 
-    def job(self, job_id: str) -> Job:
-        return Job.model_validate(self.client.get(f"/api/jobs/{job_id}").json())
+    def job(self, job_id: str) -> JobView:
+        return JobView.model_validate(self.client.get(f"/api/jobs/{job_id}").json())
 
-    def assignments(self, node_id: str) -> list[Assignment]:
+    def orders(self, node_id: str = "workstation") -> NodeOrders:
+        """What the node agent would read on its next poll."""
         response = self.client.get(f"/api/nodes/{node_id}/assignments", headers=AUTH)
-        return [Assignment.model_validate(a) for a in response.json()]
+        return NodeOrders.model_validate(response.json())
+
+    def start(self, job_id: str, node_id: str = "workstation") -> None:
+        """The node agent picks up an assignment and reports the job running."""
+        assert job_id in [a.job_id for a in self.orders(node_id).start]
+        self.report_job(node_id, job_id, "running")
 
     def report_job(
-        self, node_id: str, job_id: str, status: str, exit_code: int | None = None, logs: tuple[str, ...] = ()
+        self,
+        node_id: str,
+        job_id: str,
+        status: str,
+        exit_code: int | None = None,
+        logs: tuple[str, ...] = (),
+        progress: float | None = None,
+        checkpointed: bool = False,
     ) -> None:
-        body = {"status": status, "exit_code": exit_code, "log_tail": list(logs)}
+        body = {"status": status, "exit_code": exit_code, "log_tail": list(logs), "progress": progress}
+        if checkpointed:
+            body["checkpoint_at"] = self.clock().isoformat()
         response = self.client.post(f"/api/nodes/{node_id}/jobs/{job_id}/status", json=body, headers=AUTH)
         assert response.status_code == 204, response.text
 
@@ -130,9 +155,11 @@ def make_e2e(tmp_path: Path) -> MakeE2E:
             embedder=HashEmbedder(),
             vector_store=InMemoryVectorStore(),
             clock=clock,
-            cloud_providers={"simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, clock)},
+            cloud_providers={
+                "simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, FLEET.gpu_models, clock)
+            },
         )
-        system = build_system(FLEET, tmp_path / "gpuops.db", TOKEN, deps, LIMITS)
+        system = build_system(FLEET, tmp_path / "gpuops.db", TOKEN, deps, LIMITS, SCHEDULING)
         return E2E(TestClient(system.api), system, clock, notifier, fake_llm)
 
     return make

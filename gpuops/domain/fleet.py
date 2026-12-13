@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 NodeKind = Literal["local", "cloud"]
 TelemetrySourceKind = Literal["nvml", "ssh", "replay"]
@@ -75,6 +75,12 @@ class FleetConfig(BaseModel):
     defaults: FleetDefaults
     nodes: list[NodeConfig]
     cloud: CloudConfig
+
+    @model_validator(mode="after")
+    def _check_references(self) -> "FleetConfig":
+        """Unique node ids and GPU indices per node; every model key (nodes, allowed_models, offers) in the
+        catalog; ssh settings when source is "ssh", replay_file when source is "replay"."""
+        return self  # not written yet: accepts everything
 
 
 # --- runtime ---

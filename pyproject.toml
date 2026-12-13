@@ -8,6 +8,7 @@ dependencies = [
     "pydantic>=2.14",
     "langchain-core>=1.0",
     "fastapi>=0.168",
+    "pyyaml>=6",
     "qdrant-client>=1.12",
     "httpx>=0.28",
 ]
@@ -17,7 +18,6 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
     "mypy>=1.11",
-    "pyyaml>=6",
     "types-pyyaml>=6.0.12.20261206",
 ]
 docling = [
@@ -37,7 +37,7 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["gpuops", "evaluation", "tests"]
+files = ["gpuops", "gpuops_job", "evaluation", "tests"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

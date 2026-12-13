@@ -10,16 +10,20 @@ class CloudProvider(ABC):
 
     @abstractmethod
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
-        """Available machines that meet the requirement, cheapest first."""
+        """Available machines that meet the requirement (VRAM, GPU count, models, cost cap), cheapest first."""
 
     @abstractmethod
     def provision(self, offer: CloudOffer) -> Node:
-        """Rent the machine; it starts the node agent and comes online on its own."""
+        """Rent the machine. It comes back "provisioning" and goes online once its node agent reports."""
+
+    @abstractmethod
+    def nodes(self) -> list[Node]:
+        """Machines currently rented from this provider, stopped ones included. Used to reconcile after a restart."""
 
     @abstractmethod
     def stop(self, node_id: str) -> None:
-        """Stop billing for compute; the node can be started again."""
+        """Stop billing for compute; the node can be started again. KeyError if unknown."""
 
     @abstractmethod
     def terminate(self, node_id: str) -> None:
-        """Release the machine for good."""
+        """Release the machine for good; it no longer appears in nodes(). KeyError if unknown."""
