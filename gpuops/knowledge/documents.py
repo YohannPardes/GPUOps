@@ -1,5 +1,6 @@
 """A converted document: the structured elements a converter reads out of a file, before chunking."""
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -26,11 +27,25 @@ class Document:
     elements: tuple[Element, ...]
 
 
+# A section number at the start of a heading ("4." or "4.1"), then its title.
+_SECTION_NUMBER = re.compile(r"(\d+(?:\.\d+)*)\.?\s+\S")
+
+
 def numbering_level(text: str) -> int | None:
     """Heading level from its section number: "4. Diagnosis" -> 1, "4.1 Find what..." -> 2; None without one."""
-    raise NotImplementedError
+    match = _SECTION_NUMBER.match(text)
+    return match.group(1).count(".") + 1 if match else None
 
 
 def render_table(rows: TableRows, caption: str = "") -> str:
-    """The table as GitHub-flavoured markdown, pipes inside cells escaped as "\\|"; the caption above it."""
-    raise NotImplementedError
+    """The table as GitHub-flavoured markdown, pipes inside cells escaped as "\\|"; the caption above it.
+    Escaping keeps the table structure while commands like "du | sort" stay readable."""
+    if not rows:
+        return caption
+
+    def line(cells: tuple[str, ...]) -> str:
+        return "| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |"
+
+    header, *body = rows
+    table = "\n".join([line(header), "| " + " | ".join("---" for _ in header) + " |", *(line(r) for r in body)])
+    return f"{caption}\n\n{table}" if caption else table
