@@ -8,6 +8,8 @@ dependencies = [
     "pydantic>=2.14",
     "langchain-core>=1.0",
     "fastapi>=0.168",
+    "qdrant-client>=1.12",
+    "httpx>=0.28",
 ]
 
 [dependency-groups]
@@ -15,9 +17,11 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
     "mypy>=1.11",
-    "httpx>=0.28",
     "pyyaml>=6",
     "types-pyyaml>=6.0.12.20261206",
+]
+docling = [
+    "docling>=2.60",
 ]
 
 [tool.uv]
