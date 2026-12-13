@@ -5,12 +5,11 @@ ActionProposal); the views here combine several records or hide what a client sh
 """
 
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from gpuops.domain.fleet import NodeKind, NodeStatus
-from gpuops.domain.jobs import Job
+from gpuops.domain.jobs import Job, RunState
 
 # --- node agent ---
 
@@ -34,7 +33,7 @@ class NodeOrders(BaseModel):
 class JobStatusReport(BaseModel):
     """What a node agent reports about a job it runs. It may report a running job again to update progress."""
 
-    status: Literal["running", "checkpointed", "succeeded", "failed"]  # checkpointed: saved and exited on request
+    status: RunState  # checkpointed: saved and exited on request
     exit_code: int | None = None
     log_tail: list[str] = []  # the last lines of output, kept for investigations
     progress: float | None = Field(default=None, ge=0, le=1)

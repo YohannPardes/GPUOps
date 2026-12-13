@@ -49,3 +49,4 @@ class IncidentReport(BaseModel):
     insufficient_evidence: bool
     recommended_actions: list[RecoveryAction]
     knowledge_sources: list[str]
+    created_at: datetime | None = None  # set by the backend
