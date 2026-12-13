@@ -33,7 +33,7 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["gpuops", "evaluation", "tests"]
+files = ["gpuops", "gpuops_job", "evaluation", "tests"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]

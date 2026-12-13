@@ -12,6 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from gpuops.domain.fleet import FleetConfig
+from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.vector_store import VectorStore
@@ -49,5 +50,6 @@ def build_system(
     collector_token: str,
     deps: Dependencies,
     limits: AgentLimits | None = None,
+    scheduling: SchedulingConfig | None = None,
 ) -> System:
     raise NotImplementedError
