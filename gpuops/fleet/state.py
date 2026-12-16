@@ -40,6 +40,7 @@ class FleetState:
                 nodes.upsert(Node(id=config.id, kind=config.kind, status=status, gpus=config.gpus))
         # When each node was last heard from, kept in memory so ingest never reads the database.
         self._last_seen: dict[str, datetime] = {}
+        self._released: set[str] = set()  # nodes whose last sample predates a job leaving them
         for node in nodes.list():
             if latest := metrics.latest(node.id):
                 self._last_seen[node.id] = latest.collected_at
@@ -55,6 +56,12 @@ class FleetState:
         now = self._clock()
         self._metrics.insert(batch.model_copy(update={"collected_at": now}))
         self._last_seen[batch.node_id] = now
+        self._released.discard(batch.node_id)
+
+    def released(self, node_id: str) -> None:
+        """A job left the node: its last sample still counts that job's VRAM, so the node's measured use reads 0 in
+        gpu_states until it reports again, and only the VRAM committed to jobs counts meanwhile."""
+        self._released.add(node_id)
 
     def refresh(self) -> None:
         """Bring each node's status up to date in the NodeStore: online while it reports within the heartbeat
@@ -96,7 +103,7 @@ class FleetState:
                 gpu_index=gpu.index,
                 node_kind=view.kind,
                 vram_total_gb=gpu.vram_total_gb,
-                vram_used_gb=(gpu.memory_used_mb or 0) / MB_PER_GB,
+                vram_used_gb=0 if view.id in self._released else (gpu.memory_used_mb or 0) / MB_PER_GB,
                 vram_committed_gb=0,
                 cost_per_hour=view.cost_per_hour,
                 online=view.status == "online",

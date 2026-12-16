@@ -16,6 +16,10 @@ class OverCloudLimits(Exception):
     """Renting this offer would go over max_nodes or max_cost_per_hour."""
 
 
+class OfferUnavailable(LookupError):
+    """The offer is gone, or its provider or GPU model isn't allowed by fleet.yaml."""
+
+
 class CloudBurst:
     def __init__(self, providers: Mapping[str, CloudProvider], config: CloudConfig, nodes: NodeStore) -> None:
         """providers is keyed by each provider's name: offers and nodes find their provider by it."""
@@ -45,9 +49,28 @@ class CloudBurst:
             and self._cheapest(spec, self._config.max_cost_per_hour) is not None
         )
 
-    def provision(self, offer: CloudOffer) -> Node:
-        """Rent the offer from its provider and record the node, "provisioning" until its agent reports.
-        OverCloudLimits if the nodes rented since the offer was picked leave no room for it."""
+    def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
+        """What could be rented now within fleet.yaml: enabled providers, their allowed models, the room left under
+        max_nodes and max_cost_per_hour. Cheapest first; empty when nothing more may be rented."""
+        rented = self._rented()
+        if len(rented) >= self._config.max_nodes:
+            return []
+        budget = self._config.max_cost_per_hour - sum(n.cost_per_hour for n in rented)
+        cap = budget if requirement.max_cost_per_hour is None else min(budget, requirement.max_cost_per_hour)
+        return self._listed(requirement.model_copy(update={"max_cost_per_hour": cap}))
+
+    def provision(self, provider: str, offer_id: str) -> Node:
+        """Rent an offer, found again by its id so its current price is the one checked, and record the node,
+        "provisioning" until its agent reports. OfferUnavailable if it is gone or not allowed, OverCloudLimits if
+        the nodes rented since it was picked leave no room for it."""
+        source = self._providers.get(provider)
+        settings = self._config.providers.get(provider, CloudProviderConfig())
+        offer = source.offer(offer_id) if source and settings.enabled else None
+        if offer is None or (settings.allowed_models and offer.model not in settings.allowed_models):
+            raise OfferUnavailable(f"{provider}/{offer_id}")
+        return self._rent(offer)
+
+    def _rent(self, offer: CloudOffer) -> Node:
         rented = self._rented()
         spent = sum(n.cost_per_hour for n in rented)
         if len(rented) >= self._config.max_nodes or spent + offer.cost_per_hour > self._config.max_cost_per_hour:
@@ -72,21 +95,27 @@ class CloudBurst:
         return [n for n in self._nodes.list() if n.kind == "cloud" and n.status != "stopped"]
 
     def _cheapest(self, spec: JobSpec, budget: float) -> CloudOffer | None:
-        """The cheapest offer within budget and the job's own cap. A provider that fails is skipped, not fatal."""
+        """The cheapest offer that holds the job, within budget and the job's own cap."""
         cap = budget if spec.max_cost_per_hour is None else min(budget, spec.max_cost_per_hour)
+        offers = [
+            o
+            for o in self._listed(GpuRequirement(min_vram_gb=spec.estimated_vram_gb, gpus=spec.gpus))
+            if o.cost_per_hour <= cap
+        ]
+        return offers[0] if offers else None
+
+    def _listed(self, requirement: GpuRequirement) -> list[CloudOffer]:
+        """Offers of the enabled providers in their allowed models, cheapest first, whatever is rented. A provider
+        that fails is skipped, not fatal."""
         offers = []
         for name, provider in self._providers.items():
             settings = self._config.providers.get(name, CloudProviderConfig())
-            if not settings.enabled:
-                continue
-            need = GpuRequirement(
-                min_vram_gb=spec.estimated_vram_gb,
-                gpus=spec.gpus,
-                models=settings.allowed_models,
-                max_cost_per_hour=cap,
-            )
+            allowed = settings.allowed_models
+            models = [m for m in requirement.models if not allowed or m in allowed] if requirement.models else allowed
+            if not settings.enabled or (requirement.models and not models):
+                continue  # disabled, or every model asked for is disallowed
             try:
-                offers += provider.offers(need)
+                offers += provider.offers(requirement.model_copy(update={"models": models}))
             except Exception:
                 log.warning("cloud provider %s failed to list offers", name, exc_info=True)
-        return min(offers, key=lambda o: o.cost_per_hour, default=None)
+        return sorted(offers, key=lambda o: o.cost_per_hour)

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from gpuops.domain.fleet import GpuState
-from gpuops.domain.jobs import JobSpec, JobStatusReport, SchedulingConfig
+from gpuops.domain.jobs import Job, JobSpec, JobStatus, JobStatusReport, SchedulingConfig
 from gpuops.scheduler.estimates import remaining_s
 from gpuops.scheduler.placement import BestFitPlacement
 from gpuops.scheduler.scheduler import InvalidJobState, Scheduler, UnknownJob
@@ -96,6 +96,23 @@ def test_jobs_are_listed_by_importance_then_age_and_filtered_by_status(bench: Be
     assert [j.id for j in bench.scheduler.jobs()] == [high_first, high_second, low]
     assert [j.id for j in bench.scheduler.jobs("queued")] == [high_first, high_second, low]
     assert bench.scheduler.jobs("running") == []
+
+
+class NewestFirstStore(InMemoryJobStore):
+    """A store is free to list in any order: this one lists the newest first."""
+
+    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]:
+        return super().list(statuses)[::-1]
+
+
+def test_jobs_submitted_in_the_same_instant_keep_the_order_they_came_in() -> None:
+    """new_id makes ids that sort in the order they're made: they break ties when the clock didn't move."""
+    ids: Iterator[int] = count(1)
+    scheduler = Scheduler(NewestFirstStore(), BestFitPlacement(SCHEDULING), FakeClock(), lambda: f"job-{next(ids)}")
+    spec = JobSpec(name="j", command=["x"], estimated_vram_gb=10)
+    first, second, third = (scheduler.submit(spec).id for _ in range(3))
+
+    assert [j.id for j in scheduler.jobs()] == [first, second, third]
 
 
 def test_committed_vram_counts_across_a_cycle_and_after_it(bench: Bench) -> None:
@@ -223,51 +240,6 @@ def test_a_report_for_a_job_not_placed_on_the_node_is_refused(bench: Bench) -> N
         bench.report("nope", "running")
 
 
-def test_a_job_waiting_for_its_victims_keeps_the_room_they_free(bench: Bench) -> None:
-    first = bench.running(12, importance=1, checkpointable=True)
-    second = bench.running(12, importance=1, checkpointable=True)
-    high = bench.submit(15, importance=3)  # 6 GB free: one 12 GB job must stop
-    small = bench.submit(5, importance=0)  # would fit in the 6 GB, but they are promised to `high`
-    bench.cycle()
-    assert bench.status(small) == "queued"
-
-    [victim] = bench.scheduler.orders("a").stop
-    bench.report(victim, "checkpointed")
-    bench.cycle()
-
-    assert (bench.status(high), bench.status(victim), bench.status(small)) == ("assigned", "queued", "queued")
-    assert bench.scheduler.orders("a").stop == []  # nothing else is stopped
-    assert {bench.status(first), bench.status(second)} == {"queued", "running"}
-
-
-def test_the_time_left_of_a_resumed_job_follows_the_pace_of_its_new_run(bench: Bench) -> None:
-    low = bench.running(importance=1, checkpointable=True)
-    bench.report(low, "running", progress=0.5)
-    high = bench.submit(BIG, importance=3)
-    bench.cycle()
-    bench.report(low, "checkpointed")
-    bench.cycle()
-    bench.start(high)
-    bench.report(high, "succeeded", exit_code=0)
-    bench.cycle()
-    bench.start(low)  # resumes at 50%
-    bench.clock.advance(10 * 60)
-    bench.report(low, "running", progress=0.55)  # 5% in 10 minutes: 90 minutes left
-
-    job = bench.scheduler.get(low)
-    assert job and remaining_s(job, bench.clock()) == pytest.approx(90 * 60)
-
-
-def test_a_cycle_that_changes_nothing_writes_nothing(bench: Bench) -> None:
-    bench.running(BIG)
-    bench.submit(BIG)
-    bench.submit(BIG)
-    bench.cycle()
-    writes = bench.store.writes
-    bench.cycle()
-    assert bench.store.writes == writes
-
-
 # --- changes asked for by actions ---
 
 
@@ -354,3 +326,78 @@ def test_importance_can_only_change_within_range_and_before_the_job_ends(bench: 
     bench.scheduler.cancel(job_id)
     with pytest.raises(InvalidJobState):
         bench.scheduler.set_importance(job_id, 3)
+
+
+def test_a_job_waiting_for_its_victims_keeps_the_room_they_free(bench: Bench) -> None:
+    first = bench.running(12, importance=1, checkpointable=True)
+    second = bench.running(12, importance=1, checkpointable=True)
+    high = bench.submit(15, importance=3)  # 6 GB free: one 12 GB job must stop
+    small = bench.submit(5, importance=0)  # would fit in the 6 GB, but they are promised to `high`
+    bench.cycle()
+    assert bench.status(small) == "queued"
+
+    [victim] = bench.scheduler.orders("a").stop
+    bench.report(victim, "checkpointed")
+    bench.cycle()
+
+    assert (bench.status(high), bench.status(victim), bench.status(small)) == ("assigned", "queued", "queued")
+    assert bench.scheduler.orders("a").stop == []  # nothing else is stopped
+    assert {bench.status(first), bench.status(second)} == {"queued", "running"}
+
+
+def test_the_time_left_of_a_resumed_job_follows_the_pace_of_its_new_run(bench: Bench) -> None:
+    low = bench.running(importance=1, checkpointable=True)
+    bench.report(low, "running", progress=0.5)
+    high = bench.submit(BIG, importance=3)
+    bench.cycle()
+    bench.report(low, "checkpointed")
+    bench.cycle()
+    bench.start(high)
+    bench.report(high, "succeeded", exit_code=0)
+    bench.cycle()
+    bench.start(low)  # resumes at 50%
+    bench.clock.advance(10 * 60)
+    bench.report(low, "running", progress=0.55)  # 5% in 10 minutes: 90 minutes left
+
+    job = bench.scheduler.get(low)
+    assert job and remaining_s(job, bench.clock()) == pytest.approx(90 * 60)
+
+
+def test_a_cycle_that_changes_nothing_writes_nothing(bench: Bench) -> None:
+    bench.running(BIG)
+    bench.submit(BIG)
+    bench.submit(BIG)
+    bench.cycle()
+    writes = bench.store.writes
+    bench.cycle()
+    assert bench.store.writes == writes
+
+
+def test_a_job_no_gpu_holds_waits_for_cloud_when_a_rental_could_hold_it() -> None:
+    bench = Bench()
+    bench.scheduler = Scheduler(
+        bench.store, BestFitPlacement(SCHEDULING), bench.clock, lambda: "big", could_rent=lambda spec: spec.allow_cloud
+    )
+    waits = bench.submit(FREE + 20, allow_cloud=True)
+    bench.cycle()
+    bench.cycle()
+
+    job = bench.scheduler.get(waits)
+    assert job is not None and job.placement is not None
+    assert (job.status, job.placement.decision) == ("queued", "cloud")
+
+
+def test_a_job_no_gpu_holds_and_no_rental_could_hold_is_rejected(bench: Bench) -> None:
+    job_id = bench.submit(FREE + 20, allow_cloud=True)  # the bench can rent nothing
+    bench.cycle()
+    assert bench.status(job_id) == "rejected"
+
+
+def test_an_estimate_counts_the_vram_of_placed_jobs_and_stores_nothing(bench: Bench) -> None:
+    spec = JobSpec(name="j", command=["x"], estimated_vram_gb=BIG)
+    estimate = bench.scheduler.estimate(spec, bench.gpus, RESERVE)
+    assert (estimate.decision, estimate.node_id, estimate.gpu_indices) == ("run", "a", [0])
+
+    bench.running(BIG)  # the GPU is now taken, though its measurement still says empty
+    assert bench.scheduler.estimate(spec, bench.gpus, RESERVE).decision == "queue"
+    assert len(bench.scheduler.jobs()) == 1

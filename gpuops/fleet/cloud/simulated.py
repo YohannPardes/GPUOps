@@ -16,17 +16,23 @@ class SimulatedProvider(CloudProvider):
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
         r = requirement
         fits = [
-            (i, o)
-            for i, o in enumerate(self._offers)
+            o
+            for o in self._listing()
             if self._catalog[o.model].vram_gb >= r.min_vram_gb
             and o.gpus >= r.gpus
             and (not r.models or o.model in r.models)
             and (r.max_cost_per_hour is None or o.cost_per_hour <= r.max_cost_per_hour)
         ]
+        return sorted(fits, key=lambda o: o.cost_per_hour)
+
+    def offer(self, offer_id: str) -> CloudOffer | None:
+        return next((o for o in self._listing() if o.offer_id == offer_id), None)
+
+    def _listing(self) -> list[CloudOffer]:
         # the position in the list keeps ids unique when two offers share a model and GPU count
         return [
             CloudOffer(**o.model_dump(), provider=self.name, offer_id=f"{o.model}-x{o.gpus}-{i}")
-            for i, o in sorted(fits, key=lambda f: f[1].cost_per_hour)
+            for i, o in enumerate(self._offers)
         ]
 
     def provision(self, offer: CloudOffer) -> Node:

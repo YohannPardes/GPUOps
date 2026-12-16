@@ -1,31 +1,43 @@
-from fastapi import APIRouter, status
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, status
 
 from gpuops.api.schemas import FromText, JobView
-from gpuops.domain.jobs import JobSpec, JobStatus
+from gpuops.api.services import Svc
+from gpuops.domain.jobs import Job, JobSpec, JobStatus
+from gpuops.scheduler.estimates import next_checkpoint_in_s, remaining_s
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-def submit(spec: JobSpec) -> JobView:
+def submit(spec: JobSpec, services: Svc) -> JobView:
     """The job starts queued; placement happens on the next cycle."""
-    raise NotImplementedError
+    return _view(services.scheduler.submit(spec), services.clock())
 
 
 @router.post("/from-text")
-def draft_from_text(request: FromText) -> JobSpec:
+def draft_from_text(request: FromText, services: Svc) -> JobSpec:
     """The LLM drafts a JobSpec from a plain-language request. Nothing is submitted: the user confirms the draft
     by sending it to POST /api/jobs. 422 if the draft doesn't validate."""
-    raise NotImplementedError
+    return services.agent.draft_job(request.text)
 
 
 @router.get("")
-def list_jobs(status: JobStatus | None = None) -> list[JobView]:
+def list_jobs(services: Svc, status: JobStatus | None = None) -> list[JobView]:
     """Queued jobs in the order they will be offered a GPU: highest importance first, then oldest."""
-    raise NotImplementedError
+    return [_view(job, services.clock()) for job in services.scheduler.jobs(status)]
 
 
 @router.get("/{job_id}")
-def get_job(job_id: str) -> JobView:
+def get_job(job_id: str, services: Svc) -> JobView:
     """404 if unknown."""
-    raise NotImplementedError
+    job = services.scheduler.get(job_id)
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no job {job_id}")
+    return _view(job, services.clock())
+
+
+def _view(job: Job, now: datetime) -> JobView:
+    remaining = remaining_s(job, now) if job.status == "running" else None  # only the current run has a pace
+    return JobView(**job.model_dump(), next_checkpoint_in_s=next_checkpoint_in_s(job, now), remaining_s=remaining)

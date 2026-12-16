@@ -12,12 +12,22 @@ from pydantic import Field
 from pydantic_core import to_jsonable_python
 
 from gpuops.agent.loop import Trace
-from gpuops.domain.actions import ActionKind, ActionProposal
-from gpuops.domain.fleet import GpuRequirement
+from gpuops.domain.actions import (
+    Action,
+    ActionProposal,
+    CancelJob,
+    ChangeJobImportance,
+    CreateMonitoringRule,
+    MoveJob,
+    ProvisionNode,
+    ScheduleJob,
+    SendNotification,
+    StopNode,
+)
+from gpuops.domain.fleet import CloudOffer, GpuRequirement
 from gpuops.domain.jobs import JobSpec, JobStatus, Placement
 from gpuops.domain.knowledge import DocKind
 from gpuops.domain.monitoring import RuleDraft, Severity
-from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.storage.base import JobStore, MetricsStore, NodeStore
 
@@ -25,8 +35,8 @@ from gpuops.storage.base import JobStore, MetricsStore, NodeStore
 Minutes = Annotated[float, Field(gt=0, le=24 * 60)]
 Step = Annotated[int, Field(ge=10, le=3600)]
 
-# files a proposal: (kind, params, reason, incident_id) -> the proposal, with its id and permission set
-Propose = Callable[[ActionKind, dict[str, Any], str, str | None], ActionProposal]
+# files a proposal: (action, reason, incident_id) -> the proposal, with its id and permission set
+Propose = Callable[[Action, str, str | None], ActionProposal]
 
 
 @dataclass
@@ -37,7 +47,7 @@ class Backend:
     nodes: NodeStore
     jobs: JobStore
     knowledge: KnowledgeBase
-    cloud: dict[str, CloudProvider]
+    cloud_offers: Callable[[GpuRequirement], list[CloudOffer]]  # within the fleet's cloud rules, cheapest first
     estimate: Callable[[JobSpec], Placement]  # a dry run of placement, by the scheduler
     propose: Propose
     clock: Callable[[], datetime]
@@ -112,9 +122,7 @@ def read_tools(backend: Backend, trace: Trace) -> list[BaseTool]:
     @tool
     def get_cloud_offers(min_vram_gb: float, gpus: int = 1) -> str:
         """Cloud machines that could be rented now, with their price per hour, cheapest first."""
-        need = GpuRequirement(min_vram_gb=min_vram_gb, gpus=gpus)
-        offers = [o for provider in backend.cloud.values() for o in provider.offers(need)]
-        return _json(sorted(offers, key=lambda o: o.cost_per_hour))
+        return _json(backend.cloud_offers(GpuRequirement(min_vram_gb=min_vram_gb, gpus=gpus)))
 
     return [
         get_fleet_status,
@@ -133,51 +141,51 @@ def action_tools(backend: Backend, trace: Trace, incident_id: str | None = None)
     """One tool per ActionKind, named after it. Each only files a proposal, linked to incident_id and recorded in
     trace.actions_filed."""
 
-    def file(kind: ActionKind, params: dict[str, Any], reason: str) -> str:
-        proposal = backend.propose(kind, params, reason, incident_id)
+    def file(action: Action, reason: str) -> str:
+        proposal = backend.propose(action, reason, incident_id)
         trace.actions_filed.append(proposal.id)
         then = "runs on its own" if proposal.permission == "auto" else "waits for a person's approval"
-        return f"Filed {kind} proposal {proposal.id}: it {then}."
+        return f"Filed {action.kind} proposal {proposal.id}: it {then}."
 
     @tool
     def schedule_job(spec: JobSpec, reason: str) -> str:
         """Propose submitting a job, e.g. retrying a failed one with an exclusive GPU."""
-        return file("schedule_job", {"spec": spec.model_dump()}, reason)
+        return file(ScheduleJob(spec=spec), reason)
 
     @tool
     def cancel_job(job_id: str, reason: str) -> str:
         """Propose stopping a job for good."""
-        return file("cancel_job", {"job_id": job_id}, reason)
+        return file(CancelJob(job_id=job_id), reason)
 
     @tool
     def move_job(job_id: str, reason: str) -> str:
-        """Propose stopping a job at its next checkpoint so it resumes on other GPUs."""
-        return file("move_job", {"job_id": job_id}, reason)
+        """Propose stopping a running job at its next checkpoint so the scheduler places it again."""
+        return file(MoveJob(job_id=job_id), reason)
 
     @tool
     def change_job_importance(job_id: str, importance: int, reason: str) -> str:
         """Propose a new importance for a job, from 0 (always yields) to 5 (always wins)."""
-        return file("change_job_importance", {"job_id": job_id, "importance": importance}, reason)
+        return file(ChangeJobImportance(job_id=job_id, importance=importance), reason)
 
     @tool
-    def provision_node(provider: str, offer_id: str, reason: str) -> str:
-        """Propose renting a cloud machine from an offer of get_cloud_offers."""
-        return file("provision_node", {"provider": provider, "offer_id": offer_id}, reason)
+    def provision_node(provider: str, offer_id: str, reason: str, job_id: str | None = None) -> str:
+        """Propose renting a cloud machine from an offer of get_cloud_offers, for a job if it is for one."""
+        return file(ProvisionNode(provider=provider, offer_id=offer_id, job_id=job_id), reason)
 
     @tool
     def stop_node(node_id: str, reason: str) -> str:
         """Propose stopping a rented cloud machine."""
-        return file("stop_node", {"node_id": node_id}, reason)
+        return file(StopNode(node_id=node_id), reason)
 
     @tool
     def create_monitoring_rule(rule: RuleDraft, reason: str) -> str:
         """Propose a new monitoring rule."""
-        return file("create_monitoring_rule", {"rule": rule.model_dump()}, reason)
+        return file(CreateMonitoringRule(rule=rule), reason)
 
     @tool
     def send_notification(severity: Severity, title: str, text: str, reason: str) -> str:
         """Propose a message to the administrator about this case: what's wrong, the fix, pending approvals."""
-        return file("send_notification", {"severity": severity, "title": title, "text": text}, reason)
+        return file(SendNotification(severity=severity, title=title, text=text), reason)
 
     return [
         schedule_job,

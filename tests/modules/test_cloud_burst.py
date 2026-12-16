@@ -4,10 +4,10 @@ a person approved it."""
 import pytest
 
 from gpuops.actions.service import ActionService
-from gpuops.domain.actions import ActionProposal
+from gpuops.domain.actions import ActionProposal, ProvisionNode
 from gpuops.domain.fleet import CloudConfig, CloudOffer, CloudProviderConfig, GpuModel, GpuOffer, GpuRequirement, Node
 from gpuops.domain.jobs import JobSpec
-from gpuops.fleet.cloud.burst import CloudBurst, OverCloudLimits
+from gpuops.fleet.cloud.burst import CloudBurst, OfferUnavailable, OverCloudLimits
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from tests.fakes import FakeClock, InMemoryActionStore, InMemoryNodeStore, RecordingNotifier
 
@@ -63,6 +63,10 @@ def job(vram_gb: float, gpus: int = 1, allow_cloud: bool = True, cap: float | No
     )
 
 
+def rent(b: CloudBurst, offer: CloudOffer) -> Node:
+    return b.provision(offer.provider, offer.offer_id)
+
+
 def offer_for(b: CloudBurst, spec: JobSpec) -> CloudOffer:
     offer = b.cheapest_offer(spec)
     assert offer is not None
@@ -87,18 +91,18 @@ def test_no_offer_without_cloud_permission_or_over_a_limit() -> None:
 
 def test_rented_nodes_count_against_the_fleet_limits() -> None:
     b = burst(max_nodes=1)
-    b.provision(offer_for(b, job(40)))
+    rent(b, offer_for(b, job(40)))
     assert b.cheapest_offer(job(40)) is None  # max_nodes reached
 
     b = burst(max_cost_per_hour=2.0)
-    b.provision(offer_for(b, job(40)))
+    rent(b, offer_for(b, job(40)))
     assert b.cheapest_offer(job(40)) is None  # 1.6 + 1.6 is over 2.0
     assert b.cheapest_offer(job(10)) is None  # 1.6 + 0.7 too
 
 
 def test_a_stopped_node_no_longer_counts() -> None:
     b = burst(max_nodes=1)
-    node = b.provision(offer_for(b, job(40)))
+    node = rent(b, offer_for(b, job(40)))
 
     assert b.stop(node.id).status == "stopped"
     assert b.cheapest_offer(job(40)) is not None
@@ -109,20 +113,20 @@ def test_renting_past_the_fleet_limits_is_refused_even_with_an_offer_in_hand() -
     b = burst(max_nodes=1)
     first, second = offer_for(b, job(40)), offer_for(b, job(10))
 
-    b.provision(first)
+    rent(b, first)
     with pytest.raises(OverCloudLimits):
-        b.provision(second)
+        rent(b, second)
 
     b = burst(max_cost_per_hour=2.0)
     first, second = offer_for(b, job(40)), offer_for(b, job(10))
-    b.provision(first)
+    rent(b, first)
     with pytest.raises(OverCloudLimits):
-        b.provision(second)  # 1.6 + 0.7 is over 2.0
+        rent(b, second)  # 1.6 + 0.7 is over 2.0
 
 
 def test_could_hold_tells_waiting_from_rejecting() -> None:
     b = burst(max_nodes=1)
-    b.provision(offer_for(b, job(40)))
+    rent(b, offer_for(b, job(40)))
 
     assert b.cheapest_offer(job(40)) is None
     assert b.could_hold(job(40))  # once the rented node stops
@@ -167,12 +171,14 @@ def test_a_job_bursts_to_cloud_only_after_approval() -> None:
     b = CloudBurst({"simulated": SimulatedProvider(OFFERS, CATALOG)}, config, nodes)
 
     def provision(proposal: ActionProposal) -> None:
-        b.provision(CloudOffer.model_validate(proposal.params["offer"]))
+        assert isinstance(proposal.action, ProvisionNode)
+        b.provision(proposal.action.provider, proposal.action.offer_id)
 
     actions = ActionService(InMemoryActionStore(), notifier, {"provision_node": provision}, FakeClock())
     offer = offer_for(b, job(60, cap=2.0))
 
-    proposal = actions.propose("provision_node", {"offer": offer.model_dump()}, "no local GPU holds 60 GB", "job-1")
+    rental = ProvisionNode(provider=offer.provider, offer_id=offer.offer_id, job_id="job-1")
+    proposal = actions.propose(rental, "no local GPU holds 60 GB")
     actions.run_approved()
     assert nodes.list() == []  # nothing rented while it waits
 
@@ -183,3 +189,30 @@ def test_a_job_bursts_to_cloud_only_after_approval() -> None:
     [node] = nodes.list()
     assert (node.kind, node.status, [g.model for g in node.gpus]) == ("cloud", "provisioning", ["a100-80gb"])
     assert [n.action_ids for n in notifier.sent] == [[proposal.id]]
+
+
+def test_listed_offers_stay_within_the_fleets_rules() -> None:
+    need = GpuRequirement(min_vram_gb=10)
+    assert [o.cost_per_hour for o in burst().offers(need)] == [0.7, 1.6, 3.2]
+    assert {o.model for o in burst(allowed_models=["rtx-4090"]).offers(need)} == {"rtx-4090"}
+    assert [o.cost_per_hour for o in burst(max_cost_per_hour=2.0).offers(need)] == [0.7, 1.6]
+    cheap = [GpuOffer(model="a100-80gb", gpus=1, cost_per_hour=1.1)]
+    disabled = {"other": CloudProviderConfig(enabled=False)}
+    assert {o.provider for o in burst(extra=[OtherCloud(cheap, CATALOG)], settings=disabled).offers(need)} == {
+        "simulated"
+    }
+
+    b = burst(max_nodes=1)
+    rent(b, offer_for(b, job(40)))
+    assert b.offers(need) == []  # max_nodes reached
+
+
+def test_only_a_listed_and_allowed_offer_can_be_rented() -> None:
+    b = burst(allowed_models=["rtx-4090"])
+    with pytest.raises(OfferUnavailable):
+        b.provision("simulated", "no-such-offer")
+    with pytest.raises(OfferUnavailable):
+        b.provision("simulated", "a100-80gb-x1-1")  # listed by the provider, but not an allowed model
+    with pytest.raises(OfferUnavailable):
+        b.provision("nobody", "rtx-4090-x1-0")
+    assert rent(b, offer_for(b, job(10))).status == "provisioning"

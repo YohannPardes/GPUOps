@@ -24,6 +24,10 @@ class CachedProvider(CloudProvider):
             hit = self._cache[key] = (now, self._inner.offers(requirement))
         return hit[1]
 
+    def offer(self, offer_id: str) -> CloudOffer | None:
+        """Always asked of the inner provider: it is checked right before renting, so it must be current."""
+        return self._inner.offer(offer_id)
+
     def provision(self, offer: CloudOffer) -> Node:
         self._cache.clear()
         return self._inner.provision(offer)

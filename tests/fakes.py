@@ -6,11 +6,12 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from statistics import mean
 from typing import Any, cast
+from uuid import uuid4
 
 import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.outputs import ChatGeneration, ChatResult, LLMResult
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
@@ -209,9 +210,12 @@ class _ContractChatModel(BaseChatModel):
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
         def answer(messages: Any) -> Any:
             self._reach(messages)
+            raw = AIMessage(content="{}", usage_metadata=self._usage())
+            # a real structured call goes through the chat model, so its callbacks (metering) see the reply
+            for handler in self.callbacks if isinstance(self.callbacks, list) else []:
+                handler.on_llm_end(LLMResult(generations=[[ChatGeneration(message=raw)]]), run_id=uuid4())
             if not kwargs.get("include_raw"):
                 return parse()
-            raw = AIMessage(content="{}", usage_metadata=self._usage())
             try:
                 return {"raw": raw, "parsed": parse(), "parsing_error": None}
             except (ValueError, ValidationError) as e:  # like LangChain: a parsing error is returned, not raised
@@ -560,6 +564,9 @@ class CannedCloud(CloudProvider):
 
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
         return [o for o in self._offers if o.gpus >= requirement.gpus]
+
+    def offer(self, offer_id: str) -> CloudOffer | None:
+        return next((o for o in self._offers if o.offer_id == offer_id), None)
 
     def provision(self, offer: CloudOffer) -> Node:
         raise AssertionError("CannedCloud rents nothing: use SimulatedProvider")
