@@ -27,7 +27,8 @@ Build it with `Agent(llm, backend, limits, ledger=None)`. It uses `backend.clock
 - **Questions only get the read tools.** An `IncidentReport` comes back only if the model found a problem that still has evidence after grounding. `Answer.related_incident_id` then points to it.
 - **Past the daily cap,** `investigate` and `answer` make no LLM call and return an insufficient-evidence result. The drafts raise `AgentUnavailable`.
 - **A draft is one structured call.** It never files anything. A draft that doesn't validate raises `DraftRefused`.
-- **Errors in the API.** The routes are documented to answer 422 for a refused draft. `build_system` is not built yet, so this is not wired.
+- **Errors in the API.** `DraftRefused` becomes 422 and `AgentUnavailable` becomes 503 (`gpuops/api/app.py`).
+- **Where it is called.** `POST /api/questions` calls `answer`, and files any report it returns through the incident desk. `POST /api/rules/from-text` calls `draft_rule` and adds the draft to the rule book, which makes the agent the only rule drafter. `POST /api/jobs/from-text` calls `draft_job`, and nothing is submitted until the user sends the draft to `POST /api/jobs`. The tick sends anomalies of `investigate` rules and newly failed jobs to the incident desk.
 
 ## Tool loop (`gpuops/agent/loop.py`)
 
@@ -69,12 +70,10 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 - `metrics`, `nodes` and `jobs` (the storage ABCs)
 - `knowledge` (`KnowledgeBase`)
-- `cloud` (`CloudProvider` by name)
+- `cloud_offers(GpuRequirement) -> list[CloudOffer]`, which is `CloudBurst.offers`: what may be rented within fleet.yaml's cloud rules, cheapest first
 - `estimate(JobSpec) -> Placement`, the scheduler's dry run
-- `propose(...) -> ActionProposal`, the actions module's policy
+- `propose(action, reason, incident_id) -> ActionProposal`, which is `ActionService.propose`
 - `clock`
-
-PR 27 changes `propose` and `cloud`.
 
 - **`read_tools(backend, trace)`** gives:
   - `get_fleet_status`
@@ -88,7 +87,14 @@ PR 27 changes `propose` and `cloud`.
   - `get_cloud_offers` (cheapest first)
 
   Arguments out of range are refused.
-- **`action_tools(backend, trace, incident_id)`** gives one tool per `ActionKind`, named after it. A tool only calls `backend.propose`, links the proposal to the incident, and tells the model whether the proposal runs on its own or waits for approval. The policy in the actions module decides which.
+- **`action_tools(backend, trace, incident_id)`** gives one tool per `ActionKind`, named after it. Each tool builds the typed `Action` for its kind (for example `provision_node(provider, offer_id, reason, job_id=None)` builds a `ProvisionNode`). A tool only calls `backend.propose`, links the proposal to the incident, and tells the model whether the proposal runs on its own or waits for approval. The policy in the actions module decides which.
+
+## Incident desk (`gpuops/agent/desk.py`)
+
+`IncidentDesk(investigate, store, notifier, knowledge)` files what the agent concludes.
+
+- `investigate(about)` runs the agent's investigation and files the report. It returns None, logs the error and files nothing when the agent raises `AgentUnavailable`.
+- `file(report)` saves the report in the `IncidentStore`, sends the administrator one notification with its category, node and probable cause, and ingests it into the knowledge base as `kind="incident"`, so later investigations find it with `search_knowledge`. A failed notification or ingest is logged, and the report stays stored.
 
 ## LLM providers (`gpuops/llm`)
 
@@ -154,6 +160,7 @@ Module tests use `FakeLlm` from `tests/fakes.py`. It knows no prompts or tool na
 - `test_tool_loop.py`: limits, stalls, cuts and provider failure
 - `test_grounding.py`
 - `test_agent_tools.py`
+- `test_incident_desk.py`
 - `test_llm.py`: one contract suite over Ollama, hosted and the fake, plus the env switch and timeouts
 - `test_llm_metering.py`
 - `test_decisions.py`: one contract suite over Jev (on an `httpx.MockTransport`), the LLM and the fallback
@@ -162,14 +169,14 @@ Run them with:
 
 ```
 uv run pytest tests/modules/test_agent.py tests/modules/test_tool_loop.py tests/modules/test_grounding.py \
-  tests/modules/test_agent_tools.py tests/modules/test_llm.py tests/modules/test_llm_metering.py tests/modules/test_decisions.py
+  tests/modules/test_agent_tools.py tests/modules/test_incident_desk.py tests/modules/test_llm.py tests/modules/test_llm_metering.py tests/modules/test_decisions.py
 ```
 
 Real models and Jev are opt-in with `uv run pytest -m integration`. That needs `LLM_PROVIDER` and its variables, or `JEV_DECISION_MODEL_KEY`.
 
 ## Known limits
 
-- **Not wired yet.** `build_system` raises `NotImplementedError`. Until it is built, nothing calls the agent from the routes or the tick, and nothing turns `DecisionRoutes` into chains.
+- **Decision models aren't wired.** `build_system` accepts `decision_routes` and `Dependencies.answerers`, but nothing turns `DecisionRoutes` into chains yet, and Jev isn't connected.
 - **Time budget.** `timeout_s` is checked between calls. A run can overrun it by up to one provider timeout.
 - **Unused drafting budget.** `limits.drafting` isn't used: a draft is one call, bounded only by the provider timeout and the daily cap.
 - **Grounding** checks where evidence came from, not what it says.
