@@ -1,14 +1,14 @@
 """The life of an action: proposed, approved or rejected by a person when the policy asks for it, run once."""
 
+import hashlib
 import logging
 import threading
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any
 from uuid import uuid4
 
 from gpuops.actions.policy import permission_for
-from gpuops.domain.actions import ActionKind, ActionProposal, ApprovalStatus
+from gpuops.domain.actions import Action, ActionKind, ActionProposal, ApprovalStatus
 from gpuops.domain.notifications import Notification
 from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.storage.base import ActionStore
@@ -44,29 +44,25 @@ class ActionService:
         self._lock = threading.Lock()
 
     def propose(
-        self,
-        kind: ActionKind,
-        params: dict[str, Any],
-        reason: str,
-        idempotency_key: str,
-        incident_id: str | None = None,
+        self, action: Action, reason: str, incident_id: str | None = None, idempotency_key: str | None = None
     ) -> ActionProposal:
         """File a proposal; the policy sets its permission. A key already filed returns that proposal unchanged.
-        One that needs approval waits as "pending" and one notification asks for it; the others are approved.
-        NotificationFailed if that request can't be sent: nothing is filed, so proposing again asks again."""
+        Without a key, the key is the action itself within its incident: the same action proposed again for the
+        same incident is filed once. One that needs approval waits as "pending" and one notification asks for it;
+        the others are approved. NotificationFailed if that request can't be sent: nothing is filed, so proposing
+        again asks again."""
+        key = idempotency_key or _key(action, incident_id)
         with self._lock:
-            return self._file(kind, params, reason, idempotency_key, incident_id)
+            return self._file(action, reason, key, incident_id)
 
-    def _file(
-        self, kind: ActionKind, params: dict[str, Any], reason: str, idempotency_key: str, incident_id: str | None
-    ) -> ActionProposal:
+    def _file(self, action: Action, reason: str, idempotency_key: str, incident_id: str | None) -> ActionProposal:
         if existing := self._store.find_by_key(idempotency_key):
             return existing
+        kind = action.kind
         permission = permission_for(kind)
         proposal = ActionProposal(
             id=self._new_id(),
-            kind=kind,
-            params=params,
+            action=action,
             reason=reason,
             incident_id=incident_id,
             permission=permission,
@@ -141,3 +137,7 @@ class ActionService:
         updated = proposal.model_copy(update={"status": status, "error": error})
         self._store.save(updated)
         return updated
+
+
+def _key(action: Action, incident_id: str | None) -> str:
+    return hashlib.sha256(f"{incident_id}:{action.model_dump_json()}".encode()).hexdigest()

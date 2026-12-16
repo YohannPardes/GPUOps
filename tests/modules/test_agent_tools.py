@@ -131,6 +131,8 @@ def test_action_tools_only_file_a_proposal(backend: Backend, proposals: Recordin
 
     [proposal] = proposals.filed
     assert proposal.kind == kind
+    # the typed action carries exactly what the tool was given, so its handler reads the same fields
+    assert proposal.action == type(proposal.action).model_validate(ACTION_CALLS[kind])
     assert proposal.incident_id == "INC-7"
     assert proposal.reason == "because"
     assert trace.actions_filed == [proposal.id]

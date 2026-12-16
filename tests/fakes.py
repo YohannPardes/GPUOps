@@ -561,6 +561,9 @@ class CannedCloud(CloudProvider):
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
         return [o for o in self._offers if o.gpus >= requirement.gpus]
 
+    def offer(self, offer_id: str) -> CloudOffer | None:
+        return next((o for o in self._offers if o.offer_id == offer_id), None)
+
     def provision(self, offer: CloudOffer) -> Node:
         raise AssertionError("CannedCloud rents nothing: use SimulatedProvider")
 

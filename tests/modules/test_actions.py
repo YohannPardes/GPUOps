@@ -2,14 +2,29 @@
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 
 from gpuops.actions.service import ActionNotFound, ActionService, NotPending
-from gpuops.domain.actions import ActionKind, ActionProposal
+from gpuops.domain.actions import (
+    Action,
+    ActionKind,
+    ActionProposal,
+    ChangeJobImportance,
+    CreateMonitoringRule,
+    ProvisionNode,
+    SendNotification,
+    StopNode,
+)
+from gpuops.domain.monitoring import Condition, RuleDraft
 from gpuops.domain.notifications import Notification
 from gpuops.notify.base import NotificationFailed
 from tests.fakes import FakeClock, InMemoryActionStore, RecordingNotifier
+
+RENT = ProvisionNode(provider="simulated", offer_id="a100-80gb-x1-0", job_id="job-1")
+STOP = StopNode(node_id="cloud-1")
 
 
 class Crash(BaseException):
@@ -47,7 +62,7 @@ class Harness:
         self.service = ActionService(self.store, self.notifier, dict.fromkeys(kinds, handler), FakeClock())
 
     def rent(self, key: str = "burst:job-1") -> ActionProposal:
-        return self.service.propose("provision_node", {"model": "a100-80gb"}, "too big for local GPUs", key)
+        return self.service.propose(RENT, "too big for local GPUs", idempotency_key=key)
 
 
 def test_an_action_that_needs_approval_waits_and_asks_once() -> None:
@@ -92,7 +107,9 @@ def test_only_a_pending_action_can_be_approved_or_rejected() -> None:
 def test_an_action_without_approval_runs_without_asking() -> None:
     h = Harness()
 
-    proposal = h.service.propose("send_notification", {"text": "hi"}, "the agent wants to say hi", "note:1")
+    proposal = h.service.propose(
+        SendNotification(severity="info", title="hi", text="hi"), "the agent wants to say hi", idempotency_key="note:1"
+    )
 
     assert proposal.permission == "auto"
     assert h.notifier.sent == []
@@ -131,7 +148,13 @@ def test_an_action_runs_as_executing_and_a_run_cut_short_never_runs_again() -> N
 
 def test_an_action_nobody_can_run_fails_with_the_reason() -> None:
     h = Harness()
-    h.service.propose("create_monitoring_rule", {"text": "vram > 90%"}, "the admin asked", "rule:1")
+    rule = RuleDraft(
+        name="vram",
+        conditions=[Condition(metric="gpu_memory_used_pct", op=">", threshold=90)],
+        severity="warning",
+        action="notify",
+    )
+    h.service.propose(CreateMonitoringRule(rule=rule), "the admin asked")
 
     [done] = h.service.run_approved()
 
@@ -154,7 +177,7 @@ def test_if_the_approval_request_cannot_be_sent_nothing_is_filed_and_the_next_pr
 
 def test_a_rejection_asks_nothing_more_and_the_incident_follows_the_proposal() -> None:
     h = Harness()
-    proposal = h.service.propose("stop_node", {"node_id": "cloud-1"}, "idle for an hour", "stop:cloud-1", "inc-7")
+    proposal = h.service.propose(STOP, "idle for an hour", incident_id="inc-7")
 
     h.service.reject(proposal.id)
 
@@ -182,7 +205,7 @@ class SlowReads(InMemoryActionStore):
 def test_two_people_tapping_approve_and_reject_at_once_get_one_decision() -> None:
     store = SlowReads()
     service = ActionService(store, RecordingNotifier(), {}, FakeClock())
-    proposal = service.propose("stop_node", {"node_id": "cloud-1"}, "idle", "stop:cloud-1")
+    proposal = service.propose(STOP, "idle")
 
     def tap(decide: str) -> str:
         try:
@@ -195,3 +218,34 @@ def test_two_people_tapping_approve_and_reject_at_once_get_one_decision() -> Non
 
     [stored] = store.list()
     assert outcomes == sorted([stored.status, "refused"])  # one decision won, and it is the one kept
+
+
+def test_every_kind_of_action_has_exactly_one_params_model() -> None:
+    models = get_args(get_args(Action)[0])
+    assert sorted(m.model_fields["kind"].default for m in models) == sorted(get_args(ActionKind))
+
+
+def test_params_are_checked_when_the_action_is_built() -> None:
+    with pytest.raises(ValidationError):
+        ChangeJobImportance(job_id="j-1", importance=99)
+
+
+def test_without_a_key_the_same_action_for_the_same_incident_is_filed_once() -> None:
+    h = Harness()
+
+    first = h.service.propose(STOP, "idle", incident_id="inc-1")
+    again = h.service.propose(STOP, "still idle", incident_id="inc-1")
+    other_incident = h.service.propose(STOP, "idle", incident_id="inc-2")
+    other_node = h.service.propose(StopNode(node_id="cloud-2"), "idle", incident_id="inc-1")
+
+    assert again == first
+    assert len({first.id, other_incident.id, other_node.id}) == 3
+
+
+def test_a_stored_proposal_keeps_its_typed_action() -> None:
+    h = Harness()
+    proposal = h.rent()
+
+    [stored] = h.store.list()
+    assert stored.action == RENT and stored.kind == "provision_node"
+    assert ActionProposal.model_validate_json(proposal.model_dump_json()) == proposal

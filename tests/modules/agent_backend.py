@@ -1,10 +1,9 @@
 """A small backend for the agent's module tests: one node, one failed job, one runbook, one cloud offer."""
 
 from datetime import UTC, datetime
-from typing import Any
 
 from gpuops.agent.tools import Backend
-from gpuops.domain.actions import ActionKind, ActionProposal
+from gpuops.domain.actions import Action, ActionProposal
 from gpuops.domain.fleet import CloudOffer, Gpu, Node
 from gpuops.domain.jobs import Job, JobSpec, Placement
 from gpuops.domain.knowledge import DocMetadata
@@ -47,18 +46,15 @@ class RecordingProposals:
     def __init__(self) -> None:
         self.filed: list[ActionProposal] = []
 
-    def __call__(
-        self, kind: ActionKind, params: dict[str, Any], reason: str, incident_id: str | None
-    ) -> ActionProposal:
+    def __call__(self, action: Action, reason: str, incident_id: str | None) -> ActionProposal:
         proposal = ActionProposal(
             id=f"a-{len(self.filed) + 1}",
-            kind=kind,
-            params=params,
+            action=action,
             reason=reason,
             incident_id=incident_id,
             permission="approval",
             status="pending",
-            idempotency_key=f"{kind}-{len(self.filed)}",
+            idempotency_key=f"{action.kind}-{len(self.filed)}",
             created_at=NOW,
         )
         self.filed.append(proposal)
@@ -75,7 +71,7 @@ def make_backend(proposals: RecordingProposals, clock: FakeClock | None = None) 
         nodes=InMemoryNodeStore(Node(id="workstation", kind="local", status="online", gpus=[Gpu(index=0, model="m")])),
         jobs=InMemoryJobStore(FAILED),
         knowledge=knowledge,
-        cloud={"simulated": CannedCloud("simulated", [OFFER])},
+        cloud_offers=CannedCloud("simulated", [OFFER]).offers,
         estimate=lambda spec: Placement(decision="queue", reason="5.9 GB free, 18 GB needed"),
         propose=proposals,
         clock=clock or FakeClock(NOW),

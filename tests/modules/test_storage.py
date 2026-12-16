@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from gpuops.domain.actions import ActionProposal
+from gpuops.domain.actions import ActionProposal, CancelJob
 from gpuops.domain.fleet import Gpu, Node
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import Job, JobSpec
@@ -274,8 +274,7 @@ def test_rules_are_saved_and_deleted(open_store: Callable[[type], Any]) -> None:
 def proposal(proposal_id: str, status: str, key: str) -> ActionProposal:
     return ActionProposal(
         id=proposal_id,
-        kind="cancel_job",
-        params={"job_id": "1"},
+        action=CancelJob(job_id="1"),
         reason="test",
         permission="approval",
         status=status,

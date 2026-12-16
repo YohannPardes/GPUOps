@@ -53,6 +53,13 @@ def test_offers_respect_gpu_count_models_and_cost_cap(provider: CloudProvider) -
     assert provider.offers(GpuRequirement(min_vram_gb=500)) == []
 
 
+def test_an_offer_can_be_found_again_by_its_id(provider: CloudProvider) -> None:
+    listed = provider.offers(GpuRequirement(min_vram_gb=10))
+
+    assert [provider.offer(o.offer_id) for o in listed] == listed
+    assert provider.offer("no-such-offer") is None
+
+
 def test_every_offer_has_its_own_id(provider: CloudProvider) -> None:
     ids = [o.offer_id for o in provider.offers(GpuRequirement(min_vram_gb=10))]
     assert len(ids) == len(set(ids))
