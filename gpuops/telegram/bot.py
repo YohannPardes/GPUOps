@@ -2,9 +2,13 @@
 
 from typing import Any, Protocol
 
+from gpuops.domain.incidents import Answer
 from gpuops.domain.notifications import Notification
 from gpuops.notify.base import Notifier
-from gpuops.telegram.transport import ChatTransport
+from gpuops.telegram.transport import Button, ChatTransport, Incoming
+
+ICONS = {"info": "ℹ️", "warning": "⚠️", "critical": "🚨"}
+VERBS = {"approve": "approved", "reject": "rejected"}  # a button's data is "<verb>:<action id>"
 
 
 class ApiResponse(Protocol):
@@ -27,11 +31,57 @@ class TelegramBot(Notifier):
     - Chat: any text is asked to the agent through POST /api/questions, and the bot replies with its answer."""
 
     def __init__(self, transport: ChatTransport, api: Api, admin_chat_id: int) -> None:
-        raise NotImplementedError
+        self._transport = transport
+        self._api = api
+        self._admin = admin_chat_id
 
     def notify(self, notification: Notification) -> None:
-        raise NotImplementedError
+        lines = [f"{ICONS[notification.severity]} {notification.title}", notification.text]
+        if notification.node_id:
+            lines.append(f"Node: {notification.node_id}")
+        buttons = [
+            [Button(label="Approve", data=f"approve:{a}"), Button(label="Reject", data=f"reject:{a}")]
+            for a in notification.action_ids
+        ]
+        self._transport.send(self._admin, "\n".join(lines), buttons)
 
     def poll(self) -> None:
         """Handle everything the transport received since the last poll. Never raises on an API failure."""
-        raise NotImplementedError
+        for incoming in self._transport.receive():
+            if incoming.chat_id != self._admin:
+                continue
+            try:
+                reply = self._handle(incoming)
+            except Exception:  # the control plane is down or broken: tell the user, keep the bot alive
+                reply = "Sorry, GPUOps could not be reached. Try again in a moment."
+            if reply:
+                self._transport.send(self._admin, reply)
+
+    def _handle(self, incoming: Incoming) -> str | None:
+        if incoming.data:
+            return self._decide(incoming.data)
+        if incoming.text:
+            return self._ask(incoming.text)
+        return None
+
+    def _decide(self, data: str) -> str | None:
+        verb, _, action_id = data.partition(":")
+        if verb not in VERBS:
+            return None
+        response = self._api.post(f"/api/actions/{action_id}/{verb}")
+        if response.status_code == 200:
+            return f"Action {action_id} {VERBS[verb]}."
+        if response.status_code == 409:
+            return f"Action {action_id} was already decided."
+        if response.status_code == 404:
+            return f"Action {action_id} no longer exists."
+        raise RuntimeError(f"the API answered {response.status_code}")
+
+    def _ask(self, question: str) -> str:
+        response = self._api.post("/api/questions", json={"question": question})
+        if response.status_code != 200:
+            raise RuntimeError(f"the API answered {response.status_code}")
+        answer = Answer.model_validate(response.json())
+        if answer.related_incident_id:
+            return f"{answer.answer}\n\nIncident filed: {answer.related_incident_id}"
+        return answer.answer
