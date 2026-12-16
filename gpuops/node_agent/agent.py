@@ -5,13 +5,15 @@ from contextlib import suppress
 from gpuops.domain.jobs import JobStatusReport
 from gpuops.node_agent.control_plane import ControlPlane, ControlPlaneUnavailable, JobNotPlaced
 from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
-from gpuops.node_agent.sources.base import TelemetrySource
+from gpuops.node_agent.sources.base import TelemetrySource, TelemetryUnavailable
 from gpuops_job import CHECKPOINTED_EXIT_CODE
 
 LOG_TAIL = 50  # lines sent with each report
 
 
 class NodeAgent:
+    """Runs on one GPU machine. It holds no state the control plane needs: on a restart, the jobs it ran are lost."""
+
     def __init__(self, node_id: str, source: TelemetrySource, executor: JobExecutor, control: ControlPlane) -> None:
         self._node_id = node_id
         self._source = source
@@ -27,10 +29,9 @@ class NodeAgent:
         on a timer.
         A job the control plane no longer places here is killed; a job that can't start is reported failed.
         Raises ControlPlaneUnavailable when jobs can't be reported or orders fetched, so the loop backs off;
-        a lost telemetry sample alone doesn't stop the jobs' part."""
-        batch = self._source.sample()
-        if batch:
-            with suppress(ControlPlaneUnavailable):
+        a sample that can't be read or sent is skipped and doesn't stop the jobs' part."""
+        with suppress(TelemetryUnavailable, ControlPlaneUnavailable):  # a lost sample doesn't stop the jobs' part
+            if batch := self._source.sample():
                 self._control.push_telemetry(batch)
         for handle in list(self._handles.values()):
             self._report(handle)

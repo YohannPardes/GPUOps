@@ -393,13 +393,16 @@ class FakeControlPlane(ControlPlane):
 
 
 class ListSource(TelemetrySource):
-    """Gives its batches in order, then None."""
+    """Gives its batches in order, then None. An exception in the list is raised in its turn."""
 
-    def __init__(self, batches: list[TelemetryBatch]) -> None:
+    def __init__(self, batches: Sequence[TelemetryBatch | Exception]) -> None:
         self._batches = list(batches)
 
     def sample(self) -> TelemetryBatch | None:
-        return self._batches.pop(0) if self._batches else None
+        item = self._batches.pop(0) if self._batches else None
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     def close(self) -> None:
         pass

@@ -6,6 +6,7 @@ import pytest
 
 from gpuops.domain.jobs import Assignment, NodeOrders
 from gpuops.node_agent.agent import NodeAgent
+from gpuops.node_agent.sources.base import TelemetryUnavailable
 from gpuops_job import CHECKPOINTED_EXIT_CODE
 from tests.fakes import FakeControlPlane, FakeExecutor, ListSource
 from tests.modules.samples import batch
@@ -175,3 +176,12 @@ def test_a_kill_order_for_a_job_it_never_started_is_reported_failed_once(rig: Ri
 
     assert rig.executor.started == []
     assert rig.statuses("j1") == ["failed"]
+
+
+def test_a_sample_that_cannot_be_read_does_not_stop_job_reports_or_orders() -> None:
+    executor, control = FakeExecutor(), FakeControlPlane()
+    agent = NodeAgent("ws", ListSource([TelemetryUnavailable("ssh: timed out")]), executor, control)
+    control.next_orders = NodeOrders(start=[Assignment(job_id="j1", command=["python", "t.py"], gpu_indices=[0])])
+    agent.step()
+    assert executor.started == [("j1", [0])]
+    assert [r.status for _, _, r in control.reports] == ["running"]

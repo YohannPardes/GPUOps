@@ -9,6 +9,8 @@ from gpuops.scheduler.estimates import remaining_s
 
 
 class PlacementPolicy(ABC):
+    """Decides where one job goes, from the GPUs' state alone. Pure: it changes nothing."""
+
     @abstractmethod
     def place(
         self, job: Job, gpus: list[GpuState], running: list[Job], vram_reserve_gb: float, now: datetime
@@ -108,6 +110,7 @@ class BestFitPlacement(PlacementPolicy):
 
 
 def _by_node(gpus: list[GpuState]) -> list[list[GpuState]]:
+    """The GPUs grouped by node, in their order."""
     nodes: dict[str, list[GpuState]] = {}
     for g in gpus:
         nodes.setdefault(g.node_id, []).append(g)
@@ -115,5 +118,6 @@ def _by_node(gpus: list[GpuState]) -> list[list[GpuState]]:
 
 
 def _runs_on(job: Job, gpu: GpuState) -> bool:
+    """Whether the job is placed on this GPU."""
     p = job.placement
     return p is not None and p.node_id == gpu.node_id and gpu.gpu_index in p.gpu_indices

@@ -29,6 +29,9 @@ class InvalidJobState(Exception):
 
 
 class Scheduler:
+    """Owns every job's status and placement. `cycle` places, `orders` and `report` talk to node agents, and
+    `cancel`, `move` and `set_importance` carry out approved actions. It has no lock: calls must not overlap."""
+
     def __init__(
         self,
         jobs: JobStore,
@@ -53,6 +56,7 @@ class Scheduler:
         return job
 
     def get(self, job_id: str) -> Job | None:
+        """The job, or None if there is no such job."""
         return self._jobs.get(job_id)
 
     def jobs(self, status: JobStatus | None = None) -> list[Job]:
@@ -206,6 +210,7 @@ ACTIVE: tuple[JobStatus, ...] = ("queued", "assigned", "running", "stopping")  #
 
 
 def _in_offer_order(jobs: list[Job]) -> list[Job]:
+    """Highest importance first, then oldest; the id breaks ties between jobs submitted in the same instant."""
     return sorted(jobs, key=lambda j: (-j.spec.importance, j.submitted_at, j.id))
 
 
