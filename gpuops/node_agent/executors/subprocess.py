@@ -13,6 +13,8 @@ LOG_TAIL_BYTES = 256 * 1024  # enough for the last few hundred lines
 
 
 class SubprocessExecutor(JobExecutor):
+    """Each job is a child process. Its files live in work_dir/<job_id>/: output.log, stop, state.json, resume/."""
+
     def __init__(self, work_dir: Path) -> None:
         self._work_dir = work_dir  # per job: its log, stop file, state file and resume folder
         self._processes: dict[int, subprocess.Popen[bytes]] = {}  # running, by pid

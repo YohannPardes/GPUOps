@@ -12,6 +12,8 @@ LOG_TAIL = 50  # lines sent with each report
 
 
 class NodeAgent:
+    """Runs on one GPU machine. It holds no state the control plane needs: on a restart, the jobs it ran are lost."""
+
     def __init__(self, node_id: str, source: TelemetrySource, executor: JobExecutor, control: ControlPlane) -> None:
         self._node_id = node_id
         self._source = source

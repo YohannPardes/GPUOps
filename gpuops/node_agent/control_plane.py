@@ -20,10 +20,12 @@ class ControlPlane(ABC):
     """Every call raises ControlPlaneUnavailable when the control plane can't be reached or fails."""
 
     @abstractmethod
-    def push_telemetry(self, batch: TelemetryBatch) -> None: ...
+    def push_telemetry(self, batch: TelemetryBatch) -> None:
+        """Send one telemetry sample of this node."""
 
     @abstractmethod
-    def orders(self, node_id: str) -> NodeOrders: ...
+    def orders(self, node_id: str) -> NodeOrders:
+        """What the node must start, stop and kill now."""
 
     @abstractmethod
     def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None:
