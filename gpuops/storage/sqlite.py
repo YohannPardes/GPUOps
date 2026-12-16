@@ -27,22 +27,30 @@ CREATE TABLE IF NOT EXISTS records (
     PRIMARY KEY (kind, id)
 );
 CREATE INDEX IF NOT EXISTS records_key ON records (kind, key);
+CREATE INDEX IF NOT EXISTS records_status ON records (kind, status);
+CREATE INDEX IF NOT EXISTS records_created_at ON records (kind, created_at);
 CREATE TABLE IF NOT EXISTS batches (node_id TEXT NOT NULL, ts REAL NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS batches_node_ts ON batches (node_id, ts);
+CREATE INDEX IF NOT EXISTS batches_ts ON batches (ts);
 CREATE TABLE IF NOT EXISTS gpu_samples (
     node_id TEXT NOT NULL, gpu_index INTEGER NOT NULL, ts REAL NOT NULL,
     util REAL, mem_used REAL, temp REAL, power REAL, throttled INTEGER
 );
 CREATE INDEX IF NOT EXISTS gpu_samples_node_ts ON gpu_samples (node_id, gpu_index, ts);
+CREATE INDEX IF NOT EXISTS gpu_samples_ts ON gpu_samples (ts);
 CREATE TABLE IF NOT EXISTS system_samples (node_id TEXT NOT NULL, ts REAL NOT NULL, cpu REAL, ram_used REAL);
 CREATE INDEX IF NOT EXISTS system_samples_node_ts ON system_samples (node_id, ts);
+CREATE INDEX IF NOT EXISTS system_samples_ts ON system_samples (ts);
 """
+PRUNE_CHUNK = 5000  # rows deleted per transaction, so telemetry ingest never waits long for a prune
 
 
 @contextmanager
 def _connect(db_path: Path) -> Iterator[sqlite3.Connection]:
-    """A short-lived connection that commits on success. One per call keeps the stores thread-safe."""
-    conn = sqlite3.connect(db_path)
+    """A short-lived connection that commits on success. One per call keeps the stores thread-safe.
+    A writer waits up to 10 s for another to finish before failing with "database is locked"."""
+    conn = sqlite3.connect(db_path, timeout=10)
+    conn.execute("PRAGMA synchronous = NORMAL")  # safe with WAL: a crash can lose the last commits, never corrupt
     try:
         with conn:
             yield conn
@@ -62,6 +70,8 @@ class _SqliteStore:
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
         with _connect(db_path) as conn:
+            # Write-ahead logging lets the API read while telemetry is written. It is kept in the file.
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
 
 
@@ -154,11 +164,23 @@ class SqliteMetricsStore(_SqliteStore, MetricsStore):
         return [SystemPoint(ts=_dt(b), cpu_pct=c, cpu_max_pct=c_max, ram_used_mb=r) for b, c, c_max, r in rows]
 
     def prune(self, before: datetime) -> int:
-        with _connect(self._db_path) as conn:
-            deleted = conn.execute("DELETE FROM batches WHERE ts < ?", (_ts(before),)).rowcount
-            conn.execute("DELETE FROM gpu_samples WHERE ts < ?", (_ts(before),))
-            conn.execute("DELETE FROM system_samples WHERE ts < ?", (_ts(before),))
+        deleted = self._delete_before("batches", before)
+        self._delete_before("gpu_samples", before)
+        self._delete_before("system_samples", before)
         return deleted
+
+    def _delete_before(self, table: str, before: datetime) -> int:
+        """Delete the table's rows older than `before`, PRUNE_CHUNK rows per transaction. Returns how many."""
+        total = 0
+        while True:
+            with _connect(self._db_path) as conn:
+                deleted = conn.execute(
+                    f"DELETE FROM {table} WHERE rowid IN (SELECT rowid FROM {table} WHERE ts < ? LIMIT ?)",
+                    (_ts(before), PRUNE_CHUNK),
+                ).rowcount
+            total += deleted
+            if deleted < PRUNE_CHUNK:
+                return total
 
     def _batches(self, where: str, *params: object) -> list[TelemetryBatch]:
         with _connect(self._db_path) as conn:
