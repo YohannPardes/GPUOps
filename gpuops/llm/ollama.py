@@ -7,6 +7,8 @@ from gpuops.llm.base import LlmProvider
 
 
 class OllamaProvider(LlmProvider):
+    """Chat models from an Ollama server."""
+
     def __init__(
         self, base_url: str, model: str, temperature: float = 0, timeout_s: float = 120, keep_alive: str = "30m"
     ) -> None:

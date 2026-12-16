@@ -56,7 +56,7 @@ Implementations:
 |---|---|
 | `cheapest_offer(spec)` | The cheapest offer across *enabled* providers that holds the job: `estimated_vram_gb` per GPU, `gpus`, the provider's `allowed_models`, and the lower of the job's `max_cost_per_hour` and the fleet budget left. Returns `None` if `allow_cloud` is false, if `max_nodes` cloud nodes that aren't stopped are already rented, or if nothing fits. A provider whose `offers` raises is logged and skipped. |
 | `could_hold(spec)` | Whether a job could ever burst, ignoring what is rented now. `False` means reject the job. `True` with no `cheapest_offer` means wait for a node to stop. |
-| `offers(requirement)` | What could be rented now within fleet.yaml: enabled providers, their allowed models, and the room left under `max_nodes` and `max_cost_per_hour`. Cheapest first, empty when nothing more may be rented. The agent's `list_cloud_offers` tool reads this. |
+| `offers(requirement)` | What could be rented now within fleet.yaml: enabled providers, their allowed models, and the room left under `max_nodes` and `max_cost_per_hour`. Cheapest first, empty when nothing more may be rented. The agent's `get_cloud_offers` tool reads this. |
 | `provision(provider, offer_id)` | Finds the offer again by its id, so its current price is the one checked. Raises `OfferUnavailable` if it is gone, or its provider is disabled or its model isn't allowed. Checks `max_nodes` and `max_cost_per_hour` again, raising `OverCloudLimits` if the offer no longer fits. Then it rents and upserts the node. |
 | `stop(node_id)` | Stops a rented node and records it as `stopped`, after which it no longer counts against the limits. Raises `KeyError` for an unknown or local node. |
 
