@@ -3,7 +3,9 @@
 from gpuops.domain.actions import ActionKind, Permission
 
 # Anything that stops work, reorders it or spends money waits for a person.
-NEEDS_APPROVAL: set[ActionKind] = {"cancel_job", "move_job", "change_job_importance", "provision_node", "stop_node"}
+NEEDS_APPROVAL: frozenset[ActionKind] = frozenset(
+    {"cancel_job", "move_job", "change_job_importance", "provision_node", "stop_node"}
+)
 
 
 def permission_for(kind: ActionKind) -> Permission:

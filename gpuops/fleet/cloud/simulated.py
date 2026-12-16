@@ -1,8 +1,5 @@
 """A cloud provider that rents imaginary machines instantly. For demos and evaluation: costs nothing."""
 
-from collections.abc import Callable
-from datetime import datetime
-
 from gpuops.domain.fleet import CloudOffer, Gpu, GpuModel, GpuOffer, GpuRequirement, Node
 from gpuops.fleet.cloud.base import CloudProvider
 
@@ -10,26 +7,26 @@ from gpuops.fleet.cloud.base import CloudProvider
 class SimulatedProvider(CloudProvider):
     name = "simulated"
 
-    def __init__(self, offers: list[GpuOffer], catalog: dict[str, GpuModel], clock: Callable[[], datetime]) -> None:
+    def __init__(self, offers: list[GpuOffer], catalog: dict[str, GpuModel]) -> None:
         self._offers = offers
         self._catalog = catalog  # the fleet.yaml GPU models, for VRAM
-        self._clock = clock
         self._nodes: dict[str, Node] = {}
         self._rented = 0  # never reused, so every node gets its own id
 
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
         r = requirement
         fits = [
-            o
-            for o in self._offers
+            (i, o)
+            for i, o in enumerate(self._offers)
             if self._catalog[o.model].vram_gb >= r.min_vram_gb
             and o.gpus >= r.gpus
             and (not r.models or o.model in r.models)
             and (r.max_cost_per_hour is None or o.cost_per_hour <= r.max_cost_per_hour)
         ]
+        # the position in the list keeps ids unique when two offers share a model and GPU count
         return [
-            CloudOffer(**o.model_dump(), provider=self.name, offer_id=f"{o.model}-x{o.gpus}")
-            for o in sorted(fits, key=lambda o: o.cost_per_hour)
+            CloudOffer(**o.model_dump(), provider=self.name, offer_id=f"{o.model}-x{o.gpus}-{i}")
+            for i, o in sorted(fits, key=lambda f: f[1].cost_per_hour)
         ]
 
     def provision(self, offer: CloudOffer) -> Node:
