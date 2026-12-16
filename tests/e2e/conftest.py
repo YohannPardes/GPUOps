@@ -73,11 +73,11 @@ class E2E:
             self.clock.advance(every_s)
 
     def wait(self, minutes: float) -> None:
-        """Time passes; the node agents keep reporting, so no node goes silent."""
+        """Time passes; the node agents that report keep reporting, so none of them goes silent."""
+        reporting = [node.id for node in self.fleet() if node.status == "online"]  # before the time passes
         self.clock.advance(minutes * 60)
-        for node in self.fleet():
-            if node.status == "online":
-                self.push(node.id)
+        for node_id in reporting:
+            self.push(node_id)
 
     def submit(self, **spec: Any) -> JobView:
         body = {"name": "job", "command": ["python", "train.py"], **spec}

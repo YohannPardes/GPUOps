@@ -1,0 +1,89 @@
+"""The IncidentDesk contract: what the agent concludes is stored, told, and remembered for later searches."""
+
+from datetime import UTC, datetime
+
+import pytest
+
+from gpuops.agent.desk import IncidentDesk
+from gpuops.agent.loop import AgentUnavailable
+from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.jobs import Job, JobSpec
+from gpuops.domain.monitoring import Anomaly
+from gpuops.knowledge.chunker import Chunker
+from gpuops.knowledge.converters.text import TextConverter
+from gpuops.knowledge.knowledge_base import KnowledgeBase
+from gpuops.knowledge.vector_store import InMemoryVectorStore
+from tests.fakes import FailingNotifier, HashEmbedder, InMemoryIncidentStore, RecordingNotifier
+
+NOW = datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+FAILED = Job(
+    id="job-1",
+    spec=JobSpec(name="training", command=["python", "train.py"], estimated_vram_gb=18),
+    status="failed",
+    submitted_at=NOW,
+)
+REPORT = IncidentReport(
+    incident_id="INC-1",
+    node_id="workstation",
+    category="cuda_oom",
+    severity="critical",
+    symptoms=["training exited with CUDA out of memory"],
+    hypotheses=["two jobs shared the GPU"],
+    probable_root_cause="training and embeddings needed more VRAM than the GPU has",
+    evidence=[],
+    knowledge_sources=[],
+    confidence="low",
+    insufficient_evidence=True,
+    created_at=NOW,
+)
+
+
+def knowledge() -> KnowledgeBase:
+    return KnowledgeBase(TextConverter(), Chunker(max_length=500), HashEmbedder(), InMemoryVectorStore(), top_k=3)
+
+
+def unavailable(about: Anomaly | Job) -> IncidentReport:
+    raise AgentUnavailable("the LLM is down")
+
+
+def test_an_investigation_is_stored_told_and_searchable() -> None:
+    store, notifier, kb = InMemoryIncidentStore(), RecordingNotifier(), knowledge()
+    desk = IncidentDesk(lambda about: REPORT, store, notifier, kb)
+
+    assert desk.investigate(FAILED) == REPORT
+
+    assert store.list() == [REPORT]
+    [told] = notifier.sent
+    assert (told.incident_id, told.node_id, told.severity) == ("INC-1", "workstation", "critical")
+    [hit] = kb.search("CUDA out of memory", filters={"kind": "incident"})
+    assert hit.chunk.metadata.doc_id == "INC-1"
+
+
+def test_an_unavailable_agent_files_nothing() -> None:
+    store, notifier = InMemoryIncidentStore(), RecordingNotifier()
+    desk = IncidentDesk(unavailable, store, notifier, knowledge())
+
+    assert desk.investigate(FAILED) is None
+    assert store.list() == []
+    assert notifier.sent == []
+
+
+def test_a_report_stays_filed_when_the_notification_fails() -> None:
+    store, kb = InMemoryIncidentStore(), knowledge()
+    desk = IncidentDesk(lambda about: REPORT, store, FailingNotifier(), kb)
+
+    desk.file(REPORT)
+
+    assert store.get("INC-1") == REPORT
+    assert kb.search("CUDA out of memory", filters={"kind": "incident"})
+
+
+@pytest.mark.parametrize("times", [1, 2])
+def test_filing_the_same_report_again_keeps_one_copy(times: int) -> None:
+    store, kb = InMemoryIncidentStore(), knowledge()
+    desk = IncidentDesk(lambda about: REPORT, store, RecordingNotifier(), kb)
+    for _ in range(times):
+        desk.file(REPORT)
+
+    assert store.list() == [REPORT]
+    assert {h.chunk.metadata.doc_id for h in kb.search("CUDA out of memory", k=10)} == {"INC-1"}

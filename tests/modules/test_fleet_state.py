@@ -120,6 +120,19 @@ def test_gpu_states_join_the_catalog_the_measurements_and_the_cost(rig: Rig) -> 
     assert {s.vram_committed_gb for s in states.values()} == {0}
 
 
+def test_a_released_node_measures_nothing_until_its_next_report(rig: Rig) -> None:
+    rig.state.accept(batch("ws", rig.clock(), mem_mb=20480.0))
+
+    rig.state.released("ws")  # the job that used those 20 GB just exited
+    [gpu] = rig.state.gpu_states()
+    assert (gpu.vram_used_gb, gpu.online) == (0, True)
+
+    rig.clock.advance(2)
+    rig.state.accept(batch("ws", rig.clock(), mem_mb=1024.0))
+    [gpu] = rig.state.gpu_states()
+    assert gpu.vram_used_gb == 1
+
+
 def test_last_seen_and_status_survive_a_restart(rig: Rig) -> None:
     rig.state.accept(batch("ws", rig.clock()))
     rig.clock.advance(5)

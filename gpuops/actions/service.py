@@ -83,6 +83,10 @@ class ActionService:
         self._store.save(proposal)
         return proposal
 
+    def proposals(self, status: ApprovalStatus | None = None) -> list[ActionProposal]:
+        """Every proposal, or those with this status, oldest first."""
+        return sorted(self._store.list([status] if status else None), key=lambda p: p.created_at)
+
     def approve(self, action_id: str) -> ActionProposal:
         """ActionNotFound if unknown, NotPending unless pending. It runs on the next run_approved."""
         return self._decide(action_id, "approved")

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from gpuops.domain.fleet import GpuState
-from gpuops.domain.jobs import JobSpec, JobStatusReport, SchedulingConfig
+from gpuops.domain.jobs import Job, JobSpec, JobStatus, JobStatusReport, SchedulingConfig
 from gpuops.scheduler.estimates import remaining_s
 from gpuops.scheduler.placement import BestFitPlacement
 from gpuops.scheduler.scheduler import InvalidJobState, Scheduler, UnknownJob
@@ -96,6 +96,23 @@ def test_jobs_are_listed_by_importance_then_age_and_filtered_by_status(bench: Be
     assert [j.id for j in bench.scheduler.jobs()] == [high_first, high_second, low]
     assert [j.id for j in bench.scheduler.jobs("queued")] == [high_first, high_second, low]
     assert bench.scheduler.jobs("running") == []
+
+
+class NewestFirstStore(InMemoryJobStore):
+    """A store is free to list in any order: this one lists the newest first."""
+
+    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]:
+        return super().list(statuses)[::-1]
+
+
+def test_jobs_submitted_in_the_same_instant_keep_the_order_they_came_in() -> None:
+    """new_id makes ids that sort in the order they're made: they break ties when the clock didn't move."""
+    ids: Iterator[int] = count(1)
+    scheduler = Scheduler(NewestFirstStore(), BestFitPlacement(SCHEDULING), FakeClock(), lambda: f"job-{next(ids)}")
+    spec = JobSpec(name="j", command=["x"], estimated_vram_gb=10)
+    first, second, third = (scheduler.submit(spec).id for _ in range(3))
+
+    assert [j.id for j in scheduler.jobs()] == [first, second, third]
 
 
 def test_committed_vram_counts_across_a_cycle_and_after_it(bench: Bench) -> None:
@@ -374,3 +391,13 @@ def test_a_job_no_gpu_holds_and_no_rental_could_hold_is_rejected(bench: Bench) -
     job_id = bench.submit(FREE + 20, allow_cloud=True)  # the bench can rent nothing
     bench.cycle()
     assert bench.status(job_id) == "rejected"
+
+
+def test_an_estimate_counts_the_vram_of_placed_jobs_and_stores_nothing(bench: Bench) -> None:
+    spec = JobSpec(name="j", command=["x"], estimated_vram_gb=BIG)
+    estimate = bench.scheduler.estimate(spec, bench.gpus, RESERVE)
+    assert (estimate.decision, estimate.node_id, estimate.gpu_indices) == ("run", "a", [0])
+
+    bench.running(BIG)  # the GPU is now taken, though its measurement still says empty
+    assert bench.scheduler.estimate(spec, bench.gpus, RESERVE).decision == "queue"
+    assert len(bench.scheduler.jobs()) == 1

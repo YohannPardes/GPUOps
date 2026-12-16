@@ -2,23 +2,24 @@
 
 from fastapi import APIRouter
 
+from gpuops.api.services import Svc
 from gpuops.domain.actions import ActionProposal, ApprovalStatus
 
 router = APIRouter(prefix="/api/actions", tags=["actions"])
 
 
 @router.get("")
-def list_actions(status: ApprovalStatus | None = None) -> list[ActionProposal]:
-    raise NotImplementedError
+def list_actions(services: Svc, status: ApprovalStatus | None = None) -> list[ActionProposal]:
+    return services.actions.proposals(status)
 
 
 @router.post("/{action_id}/approve")
-def approve(action_id: str) -> ActionProposal:
+def approve(action_id: str, services: Svc) -> ActionProposal:
     """409 unless the action is pending. It runs on the next cycle, at most once."""
-    raise NotImplementedError
+    return services.actions.approve(action_id)
 
 
 @router.post("/{action_id}/reject")
-def reject(action_id: str) -> ActionProposal:
+def reject(action_id: str, services: Svc) -> ActionProposal:
     """409 unless the action is pending."""
-    raise NotImplementedError
+    return services.actions.reject(action_id)

@@ -249,3 +249,17 @@ def test_a_stored_proposal_keeps_its_typed_action() -> None:
     [stored] = h.store.list()
     assert stored.action == RENT and stored.kind == "provision_node"
     assert ActionProposal.model_validate_json(proposal.model_dump_json()) == proposal
+
+
+def test_proposals_are_listed_oldest_first_and_filtered_by_status() -> None:
+    h = Harness()
+    clock = FakeClock()
+    h.service = ActionService(h.store, h.notifier, {}, clock)
+    rent = h.rent()
+    clock.advance(1)
+    stop = h.service.propose(STOP, "idle")
+    h.service.approve(stop.id)
+
+    assert [p.id for p in h.service.proposals()] == [rent.id, stop.id]
+    assert [p.id for p in h.service.proposals("approved")] == [stop.id]
+    assert h.service.proposals("rejected") == []

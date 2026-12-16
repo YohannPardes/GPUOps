@@ -1,0 +1,79 @@
+"""Files what the agent concludes: stored, sent to the administrator, and added to the knowledge base, so later
+investigations find similar past incidents with search_knowledge(kind="incident")."""
+
+import logging
+from collections.abc import Callable
+
+from gpuops.agent.loop import AgentUnavailable
+from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.jobs import Job
+from gpuops.domain.knowledge import DocMetadata
+from gpuops.domain.monitoring import Anomaly
+from gpuops.domain.notifications import Notification
+from gpuops.knowledge.knowledge_base import KnowledgeBase
+from gpuops.notify.base import NotificationFailed, Notifier
+from gpuops.storage.base import IncidentStore
+
+log = logging.getLogger(__name__)
+
+
+class IncidentDesk:
+    def __init__(
+        self,
+        investigate: Callable[[Anomaly | Job], IncidentReport],
+        store: IncidentStore,
+        notifier: Notifier,
+        knowledge: KnowledgeBase,
+    ) -> None:
+        """investigate: the agent's investigation, which raises AgentUnavailable when the LLM can't be reached."""
+        self._investigate = investigate
+        self._store = store
+        self._notifier = notifier
+        self._knowledge = knowledge
+
+    def investigate(self, about: Anomaly | Job) -> IncidentReport | None:
+        """Investigate and file the report. None when the agent is unavailable: that is logged, nothing is filed."""
+        try:
+            report = self._investigate(about)
+        except AgentUnavailable:
+            log.warning("could not investigate %s: the agent is unavailable", about, exc_info=True)
+            return None
+        self.file(report)
+        return report
+
+    def file(self, report: IncidentReport) -> None:
+        """Store the report, tell the administrator, and add it to the knowledge base. A notification or an ingest that
+        fails is logged: the report stays stored."""
+        self._store.save(report)
+        title = f"{report.category} on {report.node_id or 'the fleet'}"
+        cause = report.probable_root_cause or "not established: insufficient evidence"
+        note = Notification(
+            severity=report.severity,
+            title=title,
+            text=f"Probable cause: {cause}",
+            node_id=report.node_id,
+            incident_id=report.incident_id,
+        )
+        try:
+            self._notifier.notify(note)
+        except NotificationFailed:
+            log.exception("incident %s not delivered", report.incident_id)
+        metadata = DocMetadata(
+            doc_id=report.incident_id, kind="incident", source="gpuops", title=title, error_category=report.category
+        )
+        try:  # the embedder or vector store being down must not lose the incident: it is stored already
+            self._knowledge.ingest(_as_text(report, title, cause).encode(), "text/plain", metadata)
+        except Exception:
+            log.exception("incident %s not added to the knowledge base", report.incident_id)
+
+
+def _as_text(report: IncidentReport, title: str, cause: str) -> str:
+    """The report as plain text for the knowledge base: what was seen, what was thought, what it turned out to be."""
+    return "\n\n".join(
+        [
+            f"Incident {report.incident_id}: {title} ({report.severity})",
+            "Symptoms: " + "; ".join(report.symptoms),
+            "Hypotheses: " + "; ".join(report.hypotheses),
+            f"Probable cause: {cause}",
+        ]
+    )

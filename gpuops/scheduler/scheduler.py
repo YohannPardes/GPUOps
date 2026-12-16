@@ -37,8 +37,9 @@ class Scheduler:
         new_id: Callable[[], str],
         could_rent: Callable[[JobSpec], bool] = lambda spec: False,
     ) -> None:
-        """could_rent: whether a cloud node could ever be rented for a job no GPU of the fleet can hold. Such a job
-        stays queued with a "cloud" placement instead of being rejected."""
+        """new_id: ids that sort in the order they are made; they break ties between jobs submitted in the same
+        instant. could_rent: whether a cloud node could ever be rented for a job no GPU of the fleet can hold. Such a
+        job stays queued with a "cloud" placement instead of being rejected."""
         self._could_rent = could_rent
         self._jobs = jobs
         self._policy = policy
@@ -62,8 +63,7 @@ class Scheduler:
         """Offer every queued job a GPU, in the order of jobs(). `gpus` carry what is measured; the VRAM committed to
         each GPU is counted here from the jobs placed on it. A job that needs others to make room asks them to
         stop at their next checkpoint, and holds that room until they have, so no less important job takes it."""
-        # a cancelled job keeps its VRAM until its node reports it gone
-        placed = [j for j in self._jobs.list(["assigned", "running", "stopping", "cancelled"]) if j.placement]
+        placed = self._placed()
         stopping = {j.id for j in placed if j.status == "stopping"}
         queued = self.jobs("queued")
         waiting = [j for j in queued if _waits_for(j, stopping)]
@@ -94,6 +94,15 @@ class Scheduler:
                 holding.append(job)
                 gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, holding)}) for g in gpus]
             self._jobs.save(job)
+
+    def estimate(self, spec: JobSpec, gpus: list[GpuState], vram_reserve_gb: float) -> Placement:
+        """A dry run: where the job would go if it were submitted now, counting the VRAM committed to the jobs
+        already placed. Nothing is stored."""
+        placed = self._placed()
+        gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, placed)}) for g in gpus]
+        job = Job(id="estimate", spec=spec, status="queued", submitted_at=self._clock())
+        running = [j for j in placed if j.status == "running"]
+        return self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
 
     def orders(self, node_id: str) -> NodeOrders:
         """Jobs assigned to the node that it must start (resume when they ran before), jobs it must stop, and
@@ -182,6 +191,10 @@ class Scheduler:
         self._jobs.save(job)
         return job
 
+    def _placed(self) -> list[Job]:
+        """Jobs holding VRAM on a node. A cancelled job keeps it until its node reports it gone."""
+        return [j for j in self._jobs.list(["assigned", "running", "stopping", "cancelled"]) if j.placement]
+
     def _find(self, job_id: str) -> Job:
         job = self._jobs.get(job_id)
         if job is None:
@@ -193,7 +206,7 @@ ACTIVE: tuple[JobStatus, ...] = ("queued", "assigned", "running", "stopping")  #
 
 
 def _in_offer_order(jobs: list[Job]) -> list[Job]:
-    return sorted(jobs, key=lambda j: (-j.spec.importance, j.submitted_at))
+    return sorted(jobs, key=lambda j: (-j.spec.importance, j.submitted_at, j.id))
 
 
 def _waits_for(job: Job, stopping: set[str]) -> bool:
