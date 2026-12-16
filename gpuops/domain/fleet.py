@@ -92,7 +92,7 @@ class FleetConfig(BaseModel):
                 raise ValueError(f"node {node.id}: duplicate GPU indices in {indices}")
             if node.source == "ssh" and node.ssh is None:
                 raise ValueError(f"node {node.id}: source ssh needs ssh settings")
-            if node.source == "ssh" and node.os == "windows":  # the SSH source runs free and vmstat
+            if node.source == "ssh" and node.os == "windows":  # the SSH source runs free and reads /proc/stat
                 raise ValueError(f"node {node.id}: source ssh needs a linux node; run a node agent with nvml")
             if node.source == "replay" and node.replay_file is None:
                 raise ValueError(f"node {node.id}: source replay needs replay_file")
