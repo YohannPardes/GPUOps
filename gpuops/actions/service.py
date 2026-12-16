@@ -5,7 +5,9 @@ from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
-from gpuops.domain.actions import ActionKind, ActionProposal
+from gpuops.actions.policy import permission_for
+from gpuops.domain.actions import ActionKind, ActionProposal, ApprovalStatus
+from gpuops.domain.notifications import Notification
 from gpuops.notify.base import Notifier
 from gpuops.storage.base import ActionStore
 
@@ -45,16 +47,62 @@ class ActionService:
     ) -> ActionProposal:
         """File a proposal; the policy sets its permission. A key already filed returns that proposal unchanged.
         One that needs approval waits as "pending" and one notification asks for it; the others are approved."""
-        raise NotImplementedError
+        if existing := self._store.find_by_key(idempotency_key):
+            return existing
+        permission = permission_for(kind)
+        proposal = ActionProposal(
+            id=self._new_id(),
+            kind=kind,
+            params=params,
+            reason=reason,
+            incident_id=incident_id,
+            permission=permission,
+            status="pending" if permission == "approval" else "approved",
+            idempotency_key=idempotency_key,
+            created_at=self._clock(),
+        )
+        self._store.save(proposal)
+        if permission == "approval":
+            self._notifier.notify(
+                Notification(
+                    severity="warning",
+                    title=f"Approve {kind}?",
+                    text=reason,
+                    incident_id=incident_id,
+                    action_ids=[proposal.id],
+                )
+            )
+        return proposal
 
     def approve(self, action_id: str) -> ActionProposal:
         """ActionNotFound if unknown, NotPending unless pending. It runs on the next run_approved."""
-        raise NotImplementedError
+        return self._decide(action_id, "approved")
 
     def reject(self, action_id: str) -> ActionProposal:
         """ActionNotFound if unknown, NotPending unless pending. It never runs."""
-        raise NotImplementedError
+        return self._decide(action_id, "rejected")
 
     def run_approved(self) -> list[ActionProposal]:
         """Run every approved proposal once: "executed", or "failed" when its handler raises. Returns them."""
-        raise NotImplementedError
+        done = []
+        for proposal in self._store.list(["approved"]):
+            try:
+                self._handlers[proposal.kind](proposal)
+                status: ApprovalStatus = "executed"
+            except Exception:
+                status = "failed"
+            done.append(self._set(proposal, status))
+        return done
+
+    def _decide(self, action_id: str, status: ApprovalStatus) -> ActionProposal:
+        proposal = self._store.get(action_id)
+        if proposal is None:
+            raise ActionNotFound(action_id)
+        if proposal.status != "pending":
+            raise NotPending(f"{action_id} is {proposal.status}")
+        return self._set(proposal, status)
+
+    def _set(self, proposal: ActionProposal, status: ApprovalStatus) -> ActionProposal:
+        updated = proposal.model_copy(update={"status": status})
+        self._store.save(updated)
+        return updated

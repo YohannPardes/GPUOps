@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from gpuops.domain.fleet import CloudOffer, GpuModel, GpuOffer, GpuRequirement, Node
+from gpuops.domain.fleet import CloudOffer, Gpu, GpuModel, GpuOffer, GpuRequirement, Node
 from gpuops.fleet.cloud.base import CloudProvider
 
 
@@ -14,18 +14,42 @@ class SimulatedProvider(CloudProvider):
         self._offers = offers
         self._catalog = catalog  # the fleet.yaml GPU models, for VRAM
         self._clock = clock
+        self._nodes: dict[str, Node] = {}
+        self._rented = 0  # never reused, so every node gets its own id
 
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
-        raise NotImplementedError
+        r = requirement
+        fits = [
+            o
+            for o in self._offers
+            if self._catalog[o.model].vram_gb >= r.min_vram_gb
+            and o.gpus >= r.gpus
+            and (not r.models or o.model in r.models)
+            and (r.max_cost_per_hour is None or o.cost_per_hour <= r.max_cost_per_hour)
+        ]
+        return [
+            CloudOffer(**o.model_dump(), provider=self.name, offer_id=f"{o.model}-x{o.gpus}")
+            for o in sorted(fits, key=lambda o: o.cost_per_hour)
+        ]
 
     def provision(self, offer: CloudOffer) -> Node:
-        raise NotImplementedError
+        self._rented += 1
+        node = Node(
+            id=f"{self.name}-{self._rented}",
+            kind="cloud",
+            provider=self.name,
+            cost_per_hour=offer.cost_per_hour,
+            status="provisioning",
+            gpus=[Gpu(index=i, model=offer.model) for i in range(offer.gpus)],
+        )
+        self._nodes[node.id] = node
+        return node
 
     def nodes(self) -> list[Node]:
-        raise NotImplementedError
+        return list(self._nodes.values())
 
     def stop(self, node_id: str) -> None:
-        raise NotImplementedError
+        self._nodes[node_id] = self._nodes[node_id].model_copy(update={"status": "stopped"})
 
     def terminate(self, node_id: str) -> None:
-        raise NotImplementedError
+        del self._nodes[node_id]
