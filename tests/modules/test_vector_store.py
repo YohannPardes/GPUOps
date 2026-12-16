@@ -78,6 +78,28 @@ def test_delete_removes_only_that_document(store: VectorStore) -> None:
     assert ids(store) == {"b1"}
 
 
+def test_delete_can_keep_some_chunks_of_the_document(store: VectorStore) -> None:
+    # how a new version replaces the old one without a moment where the document is missing
+    store.upsert([chunk("a1", "a"), chunk("a2", "a"), chunk("b1", "b")], [vec(0), vec(1), vec(2)])
+
+    store.delete("a", keep={"a2"})
+
+    assert ids(store) == {"a2", "b1"}
+
+
+def test_a_filter_on_an_unknown_field_is_refused(store: VectorStore) -> None:
+    store.upsert([chunk("a")], [vec(0)])
+
+    with pytest.raises(ValueError, match="nope"):
+        store.search(vec(0), k=1, filters={"nope": "x"})
+
+
+@pytest.mark.parametrize("k", [0, -1])
+def test_k_below_one_is_refused(store: VectorStore, k: int) -> None:
+    with pytest.raises(ValueError):
+        store.search(vec(0), k=k)
+
+
 def test_filters_match_metadata_fields_exactly(store: VectorStore) -> None:
     store.upsert(
         [chunk("r", kind="runbook"), chunk("p", kind="policy"), chunk("b", doc_id="b", kind="runbook")],

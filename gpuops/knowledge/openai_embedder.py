@@ -1,3 +1,6 @@
+import time
+from collections.abc import Callable
+
 import httpx
 
 from gpuops.knowledge.embedder import Embedder
@@ -20,6 +23,7 @@ class OpenAICompatEmbedder(Embedder):
         max_retries: int = 2,
         api_key: str = "EMPTY",
         transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.model = model
         self.dimension = dimension

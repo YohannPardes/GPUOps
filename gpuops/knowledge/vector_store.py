@@ -1,5 +1,6 @@
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 
 from gpuops.domain.knowledge import Chunk, Hit
 
@@ -11,11 +12,12 @@ class VectorStore(ABC):
 
     @abstractmethod
     def search(self, vector: list[float], k: int, filters: dict[str, str] | None = None) -> list[Hit]:
-        """The k nearest chunks, best first. filters match DocMetadata fields exactly."""
+        """The k nearest chunks, best first. filters match DocMetadata fields exactly.
+        Raises ValueError when k < 1 or a filter names a field DocMetadata does not have."""
 
     @abstractmethod
-    def delete(self, doc_id: str) -> None:
-        """Remove every chunk of a document."""
+    def delete(self, doc_id: str, keep: Collection[str] = ()) -> None:
+        """Remove every chunk of a document, except the chunk ids in keep."""
 
 
 class InMemoryVectorStore(VectorStore):
@@ -38,7 +40,9 @@ class InMemoryVectorStore(VectorStore):
         ]
         return sorted(hits, key=lambda hit: hit.score, reverse=True)[:k]
 
-    def delete(self, doc_id: str) -> None:
+    def delete(self, doc_id: str, keep: Collection[str] = ()) -> None:
+        if keep:
+            raise NotImplementedError
         self._items = {cid: item for cid, item in self._items.items() if item[0].metadata.doc_id != doc_id}
 
 

@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Collection
 
 from qdrant_client import QdrantClient, models
 
@@ -42,7 +43,9 @@ class QdrantVectorStore(VectorStore):
         ).points
         return [Hit(chunk=Chunk.model_validate(point.payload), score=point.score) for point in points]
 
-    def delete(self, doc_id: str) -> None:
+    def delete(self, doc_id: str, keep: Collection[str] = ()) -> None:
+        if keep:
+            raise NotImplementedError
         selector = models.FilterSelector(filter=_metadata_filter({"doc_id": doc_id}))
         self.client.delete(self.collection, points_selector=selector)
 

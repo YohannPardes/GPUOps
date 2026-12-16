@@ -275,14 +275,14 @@ class FakeLlm(LlmProvider):
 class HashEmbedder(Embedder):
     """Deterministic bag-of-words vectors: texts that share words end up close."""
 
-    size = 64
+    dimension = 64
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         vectors = []
         for text in texts:
-            v = [0.0] * self.size
+            v = [0.0] * self.dimension
             for word in text.lower().split():
-                v[int(hashlib.md5(word.encode()).hexdigest(), 16) % self.size] += 1.0
+                v[int(hashlib.md5(word.encode()).hexdigest(), 16) % self.dimension] += 1.0
             vectors.append(v)
         return vectors
 
