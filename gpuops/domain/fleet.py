@@ -82,7 +82,7 @@ class FleetConfig(BaseModel):
     @model_validator(mode="after")
     def _check_references(self) -> "FleetConfig":
         """Unique node ids and GPU indices per node; every model key (nodes, allowed_models, offers) in the
-        catalog; ssh settings when source is "ssh", replay_file when source is "replay"."""
+        catalog; ssh settings and a linux node when source is "ssh", replay_file when source is "replay"."""
         ids = [node.id for node in self.nodes]
         if len(ids) != len(set(ids)):
             raise ValueError(f"duplicate node ids in {ids}")
@@ -92,6 +92,8 @@ class FleetConfig(BaseModel):
                 raise ValueError(f"node {node.id}: duplicate GPU indices in {indices}")
             if node.source == "ssh" and node.ssh is None:
                 raise ValueError(f"node {node.id}: source ssh needs ssh settings")
+            if node.source == "ssh" and node.os == "windows":  # the SSH source runs free and vmstat
+                raise ValueError(f"node {node.id}: source ssh needs a linux node; run a node agent with nvml")
             if node.source == "replay" and node.replay_file is None:
                 raise ValueError(f"node {node.id}: source replay needs replay_file")
         models = [gpu.model for node in self.nodes for gpu in node.gpus]

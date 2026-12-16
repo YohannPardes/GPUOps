@@ -3,6 +3,7 @@ Both come with the optional `node` dependency group."""
 
 from collections.abc import Callable
 from datetime import datetime
+from importlib import import_module
 from typing import Any
 
 from gpuops.domain.telemetry import GpuProcess, GpuSample, SystemSample, TelemetryBatch
@@ -12,19 +13,25 @@ MB = 1024 * 1024
 
 
 class NvmlSource(TelemetrySource):
-    def __init__(self, node_id: str, clock: Callable[[], datetime]) -> None:
-        """Initialises NVML. Raises when no NVIDIA driver is present."""
-        import psutil
-        import pynvml
-
-        self._nvml: Any = pynvml
-        self._psutil: Any = psutil
+    def __init__(self, node_id: str, clock: Callable[[], datetime], nvml: Any = None, psutil: Any = None) -> None:
+        """Initialises NVML. Raises when no NVIDIA driver is present. `nvml` and `psutil` default to the real
+        pynvml and psutil modules; tests pass fakes with the same functions."""
+        self._nvml: Any = nvml or import_module("pynvml")
+        self._psutil: Any = psutil or import_module("psutil")
         self._node_id = node_id
         self._clock = clock
-        pynvml.nvmlInit()
+        nvml = self._nvml
+        nvml.nvmlInit()
         self._open = True
-        self._handles = [pynvml.nvmlDeviceGetHandleByIndex(i) for i in range(pynvml.nvmlDeviceGetCount())]
-        psutil.cpu_percent()  # the first call only starts the measurement window
+        try:
+            self._handles = [nvml.nvmlDeviceGetHandleByIndex(i) for i in range(nvml.nvmlDeviceGetCount())]
+            # fixed until the driver is updated, which needs a restart of the agent anyway
+            self._driver = nvml.nvmlSystemGetDriverVersion()
+            self._cuda = _cuda(nvml.nvmlSystemGetCudaDriverVersion())
+        except Exception:
+            self.close()
+            raise
+        self._psutil.cpu_percent()  # the first call only starts the measurement window
 
     def sample(self) -> TelemetryBatch | None:
         """Never None: a live machine has no end."""
@@ -63,8 +70,8 @@ class NvmlSource(TelemetrySource):
             mem_clock_mhz=nv.nvmlDeviceGetClockInfo(handle, nv.NVML_CLOCK_MEM),
             fan_pct=self._optional(nv.nvmlDeviceGetFanSpeed, handle),  # passively cooled cards have no fan
             throttle_reasons=[name for name, bit in self._throttle_bits().items() if throttle & bit],
-            driver_version=nv.nvmlSystemGetDriverVersion(),
-            cuda_version=_cuda(nv.nvmlSystemGetCudaDriverVersion()),
+            driver_version=self._driver,
+            cuda_version=self._cuda,
         )
 
     def _processes(self, index: int, handle: Any) -> list[GpuProcess]:

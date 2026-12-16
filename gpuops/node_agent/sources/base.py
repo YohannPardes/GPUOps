@@ -13,3 +13,7 @@ class TelemetrySource(ABC):
     @abstractmethod
     def close(self) -> None:
         """Release handles (NVML, SSH connection)."""
+
+
+class TelemetryUnavailable(Exception):
+    """The node couldn't be read this tick (unreachable, or its tools failed). The message says why."""
