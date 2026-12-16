@@ -24,6 +24,7 @@ queued ──cycle──▶ assigned ──node reports running──▶ running
 
 - `submit(spec)` stores the job as `queued`. Nothing is placed until the next `cycle`.
 - `cycle(gpus, vram_reserve_gb)` offers each queued job a GPU, highest `importance` first, then oldest. The caller passes `FleetState.gpu_states()`, which reports measured VRAM. The scheduler adds the VRAM committed to the jobs it has placed.
+- **Cloud burst.** `Scheduler(..., could_rent=...)` takes a check that a cloud node could ever be rented for a job (`CloudBurst.could_hold` in `build_system`). A job that placement would `reject` but that could be rented for stays `queued` with a `cloud` placement instead. The `BurstPlanner` (see the actions and cloud doc) then proposes the rental, and a rejected rental cancels the job. Without `could_rent`, such a job is rejected.
 - `orders(node_id)` is what a node agent pulls:
   - `start`: assigned jobs. `resume` is true when the job has checkpointed before.
   - `stop`: stopping jobs.
@@ -33,6 +34,7 @@ queued ──cycle──▶ assigned ──node reports running──▶ running
   - `checkpointed` sends the job back to `queued` and increments `resume_count`.
   - `succeeded` and `failed` end the job.
   - It raises `UnknownJob` if the job isn't placed on that node.
+  - When a report says the job left its GPUs, the route also calls `FleetState.released(node_id)`. The node's last sample still counts that job's VRAM, so its measured use reads 0 until the node reports again.
 - These three are the handlers for actions. Each raises `UnknownJob` for an unknown job, or `InvalidJobState` when the job's state doesn't allow the change:
   - `cancel(job_id)`: a queued job ends at once. A placed job becomes `cancelled`, and its node is told to kill it.
   - `move(job_id)`: a running checkpointable job stops at its next checkpoint and is placed again.
@@ -49,6 +51,7 @@ queued ──cycle──▶ assigned ──node reports running──▶ running
 | `preempt` | It fits once the jobs in `preempt_job_ids` stop at their next checkpoint. |
 | `queue` | It may fit later. |
 | `reject` | No GPU it may use could hold it, even when empty. |
+| `cloud` | Set by the scheduler, not by `place`: a `reject` for a job a cloud node could be rented for. |
 
 Rules, as the code applies them:
 - **Free VRAM** of a GPU is `total - reserve - max(measured, committed)`. A process outside GPUOps still counts, through `measured`.
@@ -137,13 +140,12 @@ uv run pytest tests/e2e/test_scheduling.py tests/e2e/test_preemption.py
 
 - The module tests run on fakes from `tests/fakes.py`: `InMemoryJobStore`, `FakeClock`, `FakeExecutor`, `FakeControlPlane` and `ListSource`.
 - `test_executors.py` is the exception. It runs real child processes, which takes about a second.
-- The e2e tests stay red until the API routes and `build_system` are wired.
 
 ## Known limits
 
-- **No wiring yet.** The `/api/jobs` and node-agent routes, `build_system`, and the node agent's main loop (including backoff) are still `NotImplementedError` or missing.
-- **Cloud-only jobs are rejected.** A job that only fits on a cloud GPU that isn't rented yet gets `reject`. A "needs cloud" outcome for burst is planned.
-- **No lock.** `cycle()` and `report()` aren't synchronised, so the caller must serialise them.
+- **No node agent main loop.** Nothing runs `NodeAgent.step()` on a timer with backoff yet, and there is no command to start a node agent.
+- **No lock.** The scheduler isn't synchronised, and `build_system` doesn't serialise it either: API requests (submit, reports, actions) run on FastAPI's threads while the tick runs `cycle()`. Two calls that overlap can overwrite each other's change to a job.
+- **A rented node isn't tied to its job.** Once a cloud node comes online, the job waiting for it is placed by the normal cycle, on whatever GPU fits best.
 - **Waits can last forever:**
   - An `exclusive_gpu` job can never preempt.
   - Nothing times out a victim that never reaches its checkpoint, so its preemptor waits.
