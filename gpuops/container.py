@@ -14,12 +14,13 @@ from fastapi import FastAPI
 from gpuops.decisions.base import DecisionModel
 from gpuops.domain.agent import AgentLimits
 from gpuops.domain.decisions import Answerer, DecisionRoutes
-from gpuops.domain.fleet import FleetConfig
+from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.vector_store import VectorStore
 from gpuops.llm.base import LlmProvider
+from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.notify.base import Notifier
 
 
@@ -51,4 +52,9 @@ def build_system(
     scheduling: SchedulingConfig | None = None,
     decision_routes: DecisionRoutes | None = None,  # None: the defaults in DecisionRoutes
 ) -> System:
+    raise NotImplementedError
+
+
+def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> TelemetrySource:
+    """The source a node agent samples, picked by the node's `source` in fleet.yaml."""
     raise NotImplementedError

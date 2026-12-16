@@ -23,6 +23,10 @@ dev = [
 docling = [
     "docling>=2.60",
 ]
+node = [  # what a node agent on a GPU machine needs for the NVML source
+    "nvidia-ml-py>=13",
+    "psutil>=7",
+]
 
 [tool.uv]
 package = false
@@ -49,7 +53,7 @@ markers = [
     "hardware: needs a real GPU or machine (NVML, SSH)",
 ]
 
-# Docling is an optional group: without it installed, its modules are untyped rather than missing
+# Docling and the node group are optional: without it installed, its modules are untyped rather than missing
 [[tool.mypy.overrides]]
-module = ["docling.*", "docling_core.*"]
+module = ["docling.*", "docling_core.*", "pynvml", "psutil"]
 ignore_missing_imports = true
