@@ -14,8 +14,11 @@ from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
 
 
 class MetricsStore(ABC):
+    """Telemetry: raw batches for the rule engine, and bucketed history for the agent and the API."""
+
     @abstractmethod
-    def insert(self, batch: TelemetryBatch) -> None: ...
+    def insert(self, batch: TelemetryBatch) -> None:
+        """Keep the batch under its node and collected_at."""
 
     @abstractmethod
     def latest(self, node_id: str) -> TelemetryBatch | None:
@@ -33,7 +36,8 @@ class MetricsStore(ABC):
         Each point holds the bucket's averages and maxima; empty buckets are left out."""
 
     @abstractmethod
-    def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]: ...
+    def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]:
+        """The node's CPU and RAM in [since, until], bucketed like gpu_history."""
 
     @abstractmethod
     def prune(self, before: datetime) -> int:
@@ -41,17 +45,22 @@ class MetricsStore(ABC):
 
 
 class NodeStore(ABC):
+    """The nodes the control plane knows: those of fleet.yaml and the rented cloud ones, with their status."""
+
     @abstractmethod
     def upsert(self, node: Node) -> None: ...
 
     @abstractmethod
-    def get(self, node_id: str) -> Node | None: ...
+    def get(self, node_id: str) -> Node | None:
+        """None for an unknown id, like every get and find of these stores."""
 
     @abstractmethod
     def list(self) -> list[Node]: ...
 
 
 class JobStore(ABC):
+    """Every job ever submitted, whatever its status."""
+
     @abstractmethod
     def save(self, job: Job) -> None: ...
 
@@ -59,10 +68,13 @@ class JobStore(ABC):
     def get(self, job_id: str) -> Job | None: ...
 
     @abstractmethod
-    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]: ...
+    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]:
+        """The jobs in any of `statuses`, or all of them for None. An empty list matches nothing."""
 
 
 class IncidentStore(ABC):
+    """Incident reports, kept whole."""
+
     @abstractmethod
     def save(self, report: IncidentReport) -> None: ...
 
@@ -75,6 +87,8 @@ class IncidentStore(ABC):
 
 
 class RuleStore(ABC):
+    """The user's monitoring rules. Built-in rules come from fleet.yaml and are not stored."""
+
     @abstractmethod
     def save(self, rule: MonitoringRule) -> None: ...
 
@@ -87,6 +101,8 @@ class RuleStore(ABC):
 
 
 class ActionStore(ABC):
+    """Action proposals and their approval status."""
+
     @abstractmethod
     def save(self, proposal: ActionProposal) -> None: ...
 
@@ -98,4 +114,5 @@ class ActionStore(ABC):
         """The proposal filed under this key. The ActionService files at most one proposal per key."""
 
     @abstractmethod
-    def list(self, statuses: list[ApprovalStatus] | None = None) -> list[ActionProposal]: ...
+    def list(self, statuses: list[ApprovalStatus] | None = None) -> list[ActionProposal]:
+        """The proposals in any of `statuses`, or all of them for None. An empty list matches nothing."""

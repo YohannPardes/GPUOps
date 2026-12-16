@@ -67,6 +67,8 @@ def _dt(ts: float) -> datetime:
 
 
 class _SqliteStore:
+    """Opens the database file, creating it and its tables when missing."""
+
     def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
         with _connect(db_path) as conn:
@@ -113,6 +115,8 @@ class _Records[M: BaseModel](_SqliteStore):
 
 
 class SqliteMetricsStore(_SqliteStore, MetricsStore):
+    """Telemetry in the `batches`, `gpu_samples` and `system_samples` tables."""
+
     def insert(self, batch: TelemetryBatch) -> None:
         ts = _ts(batch.collected_at)
         with _connect(self._db_path) as conn:
