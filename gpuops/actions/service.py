@@ -1,5 +1,6 @@
 """The life of an action: proposed, approved or rejected by a person when the policy asks for it, run once."""
 
+import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
@@ -8,13 +9,15 @@ from uuid import uuid4
 from gpuops.actions.policy import permission_for
 from gpuops.domain.actions import ActionKind, ActionProposal, ApprovalStatus
 from gpuops.domain.notifications import Notification
-from gpuops.notify.base import Notifier
+from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.storage.base import ActionStore
+
+log = logging.getLogger(__name__)
 
 ActionHandler = Callable[[ActionProposal], None]  # does the work; raises when it fails
 
 
-class ActionNotFound(KeyError):
+class ActionNotFound(LookupError):
     pass
 
 
@@ -46,7 +49,8 @@ class ActionService:
         incident_id: str | None = None,
     ) -> ActionProposal:
         """File a proposal; the policy sets its permission. A key already filed returns that proposal unchanged.
-        One that needs approval waits as "pending" and one notification asks for it; the others are approved."""
+        One that needs approval waits as "pending" and one notification asks for it; the others are approved.
+        NotificationFailed if that request can't be sent: nothing is filed, so proposing again asks again."""
         if existing := self._store.find_by_key(idempotency_key):
             return existing
         permission = permission_for(kind)
@@ -61,8 +65,7 @@ class ActionService:
             idempotency_key=idempotency_key,
             created_at=self._clock(),
         )
-        self._store.save(proposal)
-        if permission == "approval":
+        if permission == "approval":  # ask before filing, so a request that never left is never left waiting
             self._notifier.notify(
                 Notification(
                     severity="warning",
@@ -72,6 +75,7 @@ class ActionService:
                     action_ids=[proposal.id],
                 )
             )
+        self._store.save(proposal)
         return proposal
 
     def approve(self, action_id: str) -> ActionProposal:
@@ -83,16 +87,36 @@ class ActionService:
         return self._decide(action_id, "rejected")
 
     def run_approved(self) -> list[ActionProposal]:
-        """Run every approved proposal once: "executed", or "failed" when its handler raises. Returns them."""
-        done = []
-        for proposal in self._store.list(["approved"]):
-            try:
-                self._handlers[proposal.kind](proposal)
-                status: ApprovalStatus = "executed"
-            except Exception:
-                status = "failed"
-            done.append(self._set(proposal, status))
-        return done
+        """Run every approved proposal once: "executed", or "failed" with its error, reported, when its handler
+        raises. It is marked "executing" first, so a run cut short by a crash is never run again. One runner
+        at a time: the store has no atomic claim. Returns them."""
+        return [self._run(proposal) for proposal in self._store.list(["approved"])]
+
+    def _run(self, proposal: ActionProposal) -> ActionProposal:
+        proposal = self._set(proposal, "executing")
+        handler = self._handlers.get(proposal.kind)
+        try:
+            if handler is None:
+                raise LookupError(f"no handler for {proposal.kind}")
+            handler(proposal)
+        except Exception as e:
+            log.exception("action %s (%s) failed", proposal.id, proposal.kind)
+            failed = self._set(proposal, "failed", error=str(e))
+            self._report_failure(failed)
+            return failed
+        return self._set(proposal, "executed")
+
+    def _report_failure(self, proposal: ActionProposal) -> None:
+        note = Notification(
+            severity="warning",
+            title=f"{proposal.kind} failed",
+            text=f"Action {proposal.id} failed: {proposal.error}",
+            incident_id=proposal.incident_id,
+        )
+        try:
+            self._notifier.notify(note)
+        except NotificationFailed:  # the failure stays visible in the action list
+            log.warning("could not report the failure of action %s", proposal.id)
 
     def _decide(self, action_id: str, status: ApprovalStatus) -> ActionProposal:
         proposal = self._store.get(action_id)
@@ -102,7 +126,7 @@ class ActionService:
             raise NotPending(f"{action_id} is {proposal.status}")
         return self._set(proposal, status)
 
-    def _set(self, proposal: ActionProposal, status: ApprovalStatus) -> ActionProposal:
-        updated = proposal.model_copy(update={"status": status})
+    def _set(self, proposal: ActionProposal, status: ApprovalStatus, error: str | None = None) -> ActionProposal:
+        updated = proposal.model_copy(update={"status": status, "error": error})
         self._store.save(updated)
         return updated

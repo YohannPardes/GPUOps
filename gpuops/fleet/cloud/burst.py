@@ -1,12 +1,15 @@
 """Cloud burst: rent a cloud GPU for a job no local GPU can hold, within the job's and the fleet's limits.
 It only picks and rents: renting happens after an approved provision_node action."""
 
+import logging
 from collections.abc import Mapping
 
 from gpuops.domain.fleet import CloudConfig, CloudOffer, CloudProviderConfig, GpuRequirement, Node
 from gpuops.domain.jobs import JobSpec
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.storage.base import NodeStore
+
+log = logging.getLogger(__name__)
 
 
 class OverCloudLimits(Exception):
@@ -15,6 +18,9 @@ class OverCloudLimits(Exception):
 
 class CloudBurst:
     def __init__(self, providers: Mapping[str, CloudProvider], config: CloudConfig, nodes: NodeStore) -> None:
+        """providers is keyed by each provider's name: offers and nodes find their provider by it."""
+        if wrong := [key for key, p in providers.items() if key != p.name]:
+            raise ValueError(f"providers not keyed by their name: {wrong}")
         self._providers = providers
         self._config = config  # the cloud section of fleet.yaml
         self._nodes = nodes
@@ -23,31 +29,31 @@ class CloudBurst:
         """The cheapest offer of an enabled provider that holds the job (VRAM per GPU, GPU count, allowed
         models, the job's cost cap) and keeps rented nodes within max_nodes and max_cost_per_hour.
         None when the job doesn't allow cloud or nothing fits."""
-        rented = [n for n in self._nodes.list() if n.kind == "cloud" and n.status != "stopped"]
-        budget_left = self._config.max_cost_per_hour - sum(n.cost_per_hour for n in rented)
-        if not spec.allow_cloud or len(rented) >= self._config.max_nodes:
+        if not spec.allow_cloud:
             return None
-        cap = budget_left if spec.max_cost_per_hour is None else min(budget_left, spec.max_cost_per_hour)
-        offers = []
-        for name, provider in self._providers.items():
-            settings = self._config.providers.get(name, CloudProviderConfig())
-            if settings.enabled:
-                need = GpuRequirement(
-                    min_vram_gb=spec.estimated_vram_gb,
-                    gpus=spec.gpus,
-                    models=settings.allowed_models,
-                    max_cost_per_hour=cap,
-                )
-                offers += provider.offers(need)
-        return min(offers, key=lambda o: o.cost_per_hour, default=None)
+        rented = self._rented()
+        if len(rented) >= self._config.max_nodes:
+            return None
+        return self._cheapest(spec, self._config.max_cost_per_hour - sum(n.cost_per_hour for n in rented))
 
     def could_hold(self, spec: JobSpec) -> bool:
         """Whether some enabled provider could ever take the job within its own limits, whatever is rented now.
         False means waiting won't help: reject the job. True with no cheapest_offer means wait for a node to stop."""
-        raise NotImplementedError
+        return (
+            spec.allow_cloud
+            and self._config.max_nodes > 0
+            and self._cheapest(spec, self._config.max_cost_per_hour) is not None
+        )
 
     def provision(self, offer: CloudOffer) -> Node:
-        """Rent the offer from its provider and record the node, "provisioning" until its agent reports."""
+        """Rent the offer from its provider and record the node, "provisioning" until its agent reports.
+        OverCloudLimits if the nodes rented since the offer was picked leave no room for it."""
+        rented = self._rented()
+        spent = sum(n.cost_per_hour for n in rented)
+        if len(rented) >= self._config.max_nodes or spent + offer.cost_per_hour > self._config.max_cost_per_hour:
+            raise OverCloudLimits(
+                f"{len(rented)} nodes at {spent}/h rented; {offer.offer_id} costs {offer.cost_per_hour}/h"
+            )
         node = self._providers[offer.provider].provision(offer)
         self._nodes.upsert(node)
         return node
@@ -61,3 +67,26 @@ class CloudBurst:
         stopped = node.model_copy(update={"status": "stopped"})
         self._nodes.upsert(stopped)
         return stopped
+
+    def _rented(self) -> list[Node]:
+        return [n for n in self._nodes.list() if n.kind == "cloud" and n.status != "stopped"]
+
+    def _cheapest(self, spec: JobSpec, budget: float) -> CloudOffer | None:
+        """The cheapest offer within budget and the job's own cap. A provider that fails is skipped, not fatal."""
+        cap = budget if spec.max_cost_per_hour is None else min(budget, spec.max_cost_per_hour)
+        offers = []
+        for name, provider in self._providers.items():
+            settings = self._config.providers.get(name, CloudProviderConfig())
+            if not settings.enabled:
+                continue
+            need = GpuRequirement(
+                min_vram_gb=spec.estimated_vram_gb,
+                gpus=spec.gpus,
+                models=settings.allowed_models,
+                max_cost_per_hour=cap,
+            )
+            try:
+                offers += provider.offers(need)
+            except Exception:
+                log.warning("cloud provider %s failed to list offers", name, exc_info=True)
+        return min(offers, key=lambda o: o.cost_per_hour, default=None)
