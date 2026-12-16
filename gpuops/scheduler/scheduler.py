@@ -14,6 +14,7 @@ from gpuops.domain.jobs import (
     JobStatus,
     JobStatusReport,
     NodeOrders,
+    Placement,
 )
 from gpuops.scheduler.placement import PlacementPolicy
 from gpuops.storage.base import JobStore
@@ -29,8 +30,16 @@ class InvalidJobState(Exception):
 
 class Scheduler:
     def __init__(
-        self, jobs: JobStore, policy: PlacementPolicy, clock: Callable[[], datetime], new_id: Callable[[], str]
+        self,
+        jobs: JobStore,
+        policy: PlacementPolicy,
+        clock: Callable[[], datetime],
+        new_id: Callable[[], str],
+        could_rent: Callable[[JobSpec], bool] = lambda spec: False,
     ) -> None:
+        """could_rent: whether a cloud node could ever be rented for a job no GPU of the fleet can hold. Such a job
+        stays queued with a "cloud" placement instead of being rejected."""
+        self._could_rent = could_rent
         self._jobs = jobs
         self._policy = policy
         self._clock = clock
@@ -65,7 +74,9 @@ class Scheduler:
                 continue  # its room is being made
             running = [j for j in placed if j.status == "running"]
             placement = self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
-            if placement == job.placement and placement.decision == "queue":
+            if placement.decision == "reject" and self._could_rent(job.spec):
+                placement = Placement(decision="cloud", reason=f"no GPU of the fleet can hold it; {placement.reason}")
+            if placement == job.placement and placement.decision in ("queue", "cloud"):
                 continue  # still waiting for the same reason: nothing to write
             job.placement = placement
             if placement.decision == "reject":
