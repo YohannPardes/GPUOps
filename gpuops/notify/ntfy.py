@@ -1,5 +1,7 @@
 """ntfy (https://ntfy.sh): short push alerts to the administrator's phone."""
 
+import base64
+
 import httpx
 
 from gpuops.domain.notifications import Notification
@@ -17,10 +19,17 @@ class NtfyNotifier(Notifier):
         self._client = client or httpx.Client(timeout=10)
 
     def notify(self, notification: Notification) -> None:
-        headers = {"Title": notification.title, "Priority": PRIORITY[notification.severity]}
+        headers = {"Title": header(notification.title), "Priority": PRIORITY[notification.severity]}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
         try:
             self._client.post(self._topic_url, content=notification.text, headers=headers).raise_for_status()
         except httpx.HTTPError as e:
             raise NotificationFailed(str(e)) from e
+
+
+def header(text: str) -> str:
+    """HTTP headers are ASCII: anything else goes RFC 2047 encoded, which ntfy decodes (e.g. "85°C")."""
+    if text.isascii():
+        return text
+    return f"=?UTF-8?B?{base64.b64encode(text.encode()).decode()}?="
