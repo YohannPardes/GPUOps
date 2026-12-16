@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from statistics import mean
 from typing import Any, cast
 
 import httpx
@@ -94,15 +95,50 @@ class InMemoryMetricsStore(MetricsStore):
     def gpu_history(
         self, node_id: str, gpu_index: int, since: datetime, until: datetime, step_s: int
     ) -> list[GpuPoint]:
-        raise AssertionError("InMemoryMetricsStore keeps no history: use CannedMetrics or the SQLite store")
+        points = []
+        for start, batches in self._buckets(node_id, since, until, step_s).items():
+            gpus = [g for b in batches for g in b.gpus if g.index == gpu_index]
+            if gpus:
+                points.append(
+                    GpuPoint(
+                        ts=start,
+                        utilization_pct=mean(g.utilization_pct for g in gpus),
+                        memory_used_mb=mean(g.memory_used_mb for g in gpus),
+                        memory_used_max_mb=max(g.memory_used_mb for g in gpus),
+                        temperature_c=mean(g.temperature_c for g in gpus),
+                        temperature_max_c=max(g.temperature_c for g in gpus),
+                        power_w=mean(g.power_w for g in gpus),
+                        throttled=any(g.throttle_reasons for g in gpus),
+                    )
+                )
+        return points
 
     def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]:
-        raise AssertionError("InMemoryMetricsStore keeps no history: use CannedMetrics or the SQLite store")
+        return [
+            SystemPoint(
+                ts=start,
+                cpu_pct=mean(b.system.cpu_pct for b in batches),
+                cpu_max_pct=max(b.system.cpu_pct for b in batches),
+                ram_used_mb=mean(b.system.ram_used_mb for b in batches),
+            )
+            for start, batches in self._buckets(node_id, since, until, step_s).items()
+        ]
 
     def prune(self, before: datetime) -> int:
         kept = [b for b in self._batches if b.collected_at >= before]
         pruned, self._batches = len(self._batches) - len(kept), kept
         return pruned
+
+    def _buckets(
+        self, node_id: str, since: datetime, until: datetime, step_s: int
+    ) -> dict[datetime, list[TelemetryBatch]]:
+        """The node's batches in [since, until] by the start of their step_s bucket (aligned on since), oldest first."""
+        buckets: dict[datetime, list[TelemetryBatch]] = {}
+        for b in self.recent(node_id, since):
+            if b.collected_at <= until:
+                start = since + timedelta(seconds=(b.collected_at - since).total_seconds() // step_s * step_s)
+                buckets.setdefault(start, []).append(b)
+        return buckets
 
 
 class _Counter:
@@ -321,14 +357,21 @@ class InMemoryActionStore(ActionStore):
 
 
 class InMemoryIncidentStore(IncidentStore):
+    def __init__(self) -> None:
+        self._items: dict[str, IncidentReport] = {}
+
     def save(self, report: IncidentReport) -> None:
-        raise NotImplementedError
+        self._items[report.incident_id] = report
 
     def get(self, incident_id: str) -> IncidentReport | None:
-        raise NotImplementedError
+        return self._items.get(incident_id)
 
     def list(self, since: datetime | None = None) -> list[IncidentReport]:
-        raise NotImplementedError
+        dated = [(r.created_at, r) for r in self._items.values() if r.created_at]
+        newest_first = [r for _, r in sorted(dated, key=lambda d: d[0], reverse=True)]
+        if since is not None:
+            return [r for r in newest_first if r.created_at and r.created_at >= since]
+        return newest_first + [r for r in self._items.values() if r.created_at is None]
 
 
 class InMemoryNodeStore(NodeStore):
