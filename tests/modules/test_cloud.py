@@ -5,9 +5,11 @@ from collections.abc import Callable
 
 import pytest
 
-from gpuops.domain.fleet import GpuModel, GpuOffer, GpuRequirement
+from gpuops.domain.fleet import CloudOffer, GpuModel, GpuOffer, GpuRequirement
 from gpuops.fleet.cloud.base import CloudProvider
+from gpuops.fleet.cloud.cached import CachedProvider
 from gpuops.fleet.cloud.simulated import SimulatedProvider
+from tests.fakes import FakeClock
 
 CATALOG = {
     "rtx-4090": GpuModel(name="NVIDIA GeForce RTX 4090", vram_gb=24, power_limit_w=450),
@@ -25,7 +27,11 @@ def simulated() -> CloudProvider:
     return SimulatedProvider(OFFERS, CATALOG)
 
 
-@pytest.fixture(params=[simulated], ids=["simulated"])
+def cached() -> CloudProvider:
+    return CachedProvider(simulated(), ttl_s=60, clock=FakeClock())
+
+
+@pytest.fixture(params=[simulated, cached], ids=["simulated", "cached"])
 def provider(request: pytest.FixtureRequest) -> CloudProvider:
     make: Callable[[], CloudProvider] = request.param
     return make()
@@ -88,3 +94,34 @@ def test_unknown_nodes_are_refused(provider: CloudProvider) -> None:
         provider.stop("never-rented")
     with pytest.raises(KeyError):
         provider.terminate("never-rented")
+
+
+class CountingProvider(SimulatedProvider):
+    def __init__(self) -> None:
+        super().__init__(OFFERS, CATALOG)
+        self.asked = 0
+
+    def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
+        self.asked += 1
+        return super().offers(requirement)
+
+
+def test_cached_offers_are_asked_again_only_after_the_ttl_or_a_rental() -> None:
+    inner, clock = CountingProvider(), FakeClock()
+    provider = CachedProvider(inner, ttl_s=60, clock=clock)
+    need = GpuRequirement(min_vram_gb=40)
+
+    first = provider.offers(need)
+    assert provider.offers(need) == first
+    assert inner.asked == 1
+
+    provider.offers(GpuRequirement(min_vram_gb=10))  # another requirement is asked for itself
+    assert inner.asked == 2
+
+    clock.advance(61)
+    provider.offers(need)
+    assert inner.asked == 3
+
+    provider.provision(first[0])  # a rental can change what's left
+    provider.offers(need)
+    assert inner.asked == 4

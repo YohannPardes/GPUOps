@@ -1,5 +1,8 @@
 """The action service: the policy decides what waits for a person, and every proposal runs at most once."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from gpuops.actions.service import ActionNotFound, ActionService, NotPending
@@ -157,3 +160,38 @@ def test_a_rejection_asks_nothing_more_and_the_incident_follows_the_proposal() -
 
     assert proposal.incident_id == "inc-7"
     assert [(n.incident_id, n.action_ids) for n in h.notifier.sent] == [("inc-7", [proposal.id])]
+
+
+class SlowReads(InMemoryActionStore):
+    """Each read waits for a second reader, so two callers that don't take turns both read before either
+    writes. Callers that take turns break the barrier and go on one at a time."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.barrier = threading.Barrier(2, timeout=0.2)
+
+    def get(self, proposal_id: str) -> ActionProposal | None:
+        found = super().get(proposal_id)
+        try:
+            self.barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return found
+
+
+def test_two_people_tapping_approve_and_reject_at_once_get_one_decision() -> None:
+    store = SlowReads()
+    service = ActionService(store, RecordingNotifier(), {}, FakeClock())
+    proposal = service.propose("stop_node", {"node_id": "cloud-1"}, "idle", "stop:cloud-1")
+
+    def tap(decide: str) -> str:
+        try:
+            return (service.approve if decide == "approve" else service.reject)(proposal.id).status
+        except NotPending:
+            return "refused"
+
+    with ThreadPoolExecutor(2) as pool:
+        outcomes = sorted(pool.map(tap, ["approve", "reject"]))
+
+    [stored] = store.list()
+    assert outcomes == sorted([stored.status, "refused"])  # one decision won, and it is the one kept
