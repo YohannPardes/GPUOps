@@ -72,8 +72,8 @@ JOB = {"name": "wav2vec2", "command": ["python", "train.py"], "estimated_vram_gb
 
 
 def make_agent(llm: FakeLlm, ledger: TokenLedger | None = None) -> tuple[Agent, RecordingProposals]:
-    clock, proposals = FakeClock(NOW), RecordingProposals()
-    return Agent(llm, make_backend(proposals, clock), LIMITS, clock, ledger), proposals
+    proposals = RecordingProposals()
+    return Agent(llm, make_backend(proposals, FakeClock(NOW)), LIMITS, ledger), proposals
 
 
 # --- investigation ---
@@ -93,6 +93,16 @@ def test_an_investigation_keeps_only_what_really_happened() -> None:
     assert report.knowledge_sources == ["rb-dataloader"]
     assert report.action_ids == []
     assert report.confidence == "high"  # what's left still supports it
+
+
+def test_the_model_is_not_asked_for_what_the_backend_decides() -> None:
+    finding = {k: v for k, v in REPORT.items() if k not in {"incident_id", "action_ids", "created_at"}}
+    agent, _ = make_agent(FakeLlm(answers=[finding], script=[("get_job_logs", {"job_id": FAILED.id})]))
+
+    report = agent.investigate(FAILED)
+
+    assert report.category == "cuda_oom"
+    assert report.insufficient_evidence is False
 
 
 def test_proposals_filed_during_an_investigation_are_linked_both_ways() -> None:
@@ -178,6 +188,18 @@ def test_a_problem_the_evidence_does_not_support_is_not_filed() -> None:
     assert answer.related_incident_id is None
 
 
+def test_a_question_cannot_file_actions() -> None:
+    llm = FakeLlm(
+        answers=[{"answer": ANSWER}],
+        script=[("cancel_job", {"job_id": FAILED.id, "reason": "asked"}), ("get_fleet_status", {})],
+    )
+    agent, proposals = make_agent(llm)
+
+    agent.answer("Cancel the failed job")
+
+    assert proposals.filed == []
+
+
 def test_a_question_the_agent_cannot_settle_says_so() -> None:
     llm = FakeLlm(keeps_calling_tools=True)
     agent, _ = make_agent(llm)
@@ -219,6 +241,33 @@ def test_a_draft_that_does_not_validate_is_refused(draft: str, answer: dict[str,
 
     with pytest.raises(DraftRefused):
         getattr(agent, draft)("anything")
+
+
+def test_a_draft_the_model_cannot_give_is_refused() -> None:
+    agent, _ = make_agent(FakeLlm(answers=[]))
+
+    with pytest.raises(DraftRefused):
+        agent.draft_rule("anything")
+
+
+# --- an unreachable LLM ---
+
+
+@pytest.mark.parametrize(
+    "ability",
+    [
+        lambda a: a.investigate(FAILED),
+        lambda a: a.answer("Why is my training slow?"),
+        lambda a: a.draft_rule("anything"),
+        lambda a: a.draft_job("anything"),
+    ],
+    ids=["investigate", "answer", "draft_rule", "draft_job"],
+)
+def test_an_unreachable_llm_makes_the_agent_unavailable(ability: Any) -> None:
+    agent, _ = make_agent(FakeLlm(answers=[REPORT, RULE, JOB], down=True))
+
+    with pytest.raises(AgentUnavailable):
+        ability(agent)
 
 
 # --- the daily cap ---

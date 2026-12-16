@@ -26,8 +26,9 @@ class Grounded(BaseModel):
     insufficient_evidence: bool
 
 
-class IncidentReport(Grounded):
-    incident_id: str
+class Finding(Grounded):
+    """What the model concludes about a problem: the part of an IncidentReport it fills in itself."""
+
     node_id: str | None = None
     gpu_index: int | None = None
     category: str
@@ -35,6 +36,12 @@ class IncidentReport(Grounded):
     symptoms: list[str]
     hypotheses: list[str]
     probable_root_cause: str | None
+
+
+class IncidentReport(Finding):
+    """A Finding the backend has checked and filed."""
+
+    incident_id: str
     action_ids: list[str] = []  # the ActionProposals filed during the investigation
     created_at: datetime | None = None  # set by the backend
 

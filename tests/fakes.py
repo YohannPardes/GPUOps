@@ -146,13 +146,20 @@ class _Counter:
         self.value = 0
 
 
+class _Inbox:
+    def __init__(self) -> None:
+        self.messages: list[BaseMessage] = []
+
+
 class _ContractChatModel(BaseChatModel):
     """Knows nothing about prompts, tool names or call order: it only follows the chat model contract.
 
     - Structured output: answers with the first canned answer that validates against the requested schema
       (keys the schema doesn't have are dropped), or raises like a model that can't produce one.
     - Free text with tools bound: plays its script of tool calls (if any), then either stops, or keeps asking for
-      a tool forever. Each free-text reply reports tokens_per_call tokens of usage.
+      a tool forever.
+    - Every reply reports tokens_per_call tokens of usage (structured ones too, when asked with include_raw).
+    - down: every call fails like a provider that can't be reached.
     """
 
     answers: list[dict[str, Any]]
@@ -162,6 +169,19 @@ class _ContractChatModel(BaseChatModel):
     tokens_per_call: int = 0
     played: _Counter  # script steps played, shared with the copies bind_tools makes
     tool_names: list[str] = []
+    down: bool = False
+    inbox: _Inbox  # the last messages the model was given
+
+    def _usage(self) -> Any:
+        n = self.tokens_per_call
+        return {"input_tokens": n, "output_tokens": 0, "total_tokens": n}
+
+    def _reach(self, messages: Any) -> None:
+        self.counter.value += 1
+        if isinstance(messages, list):
+            self.inbox.messages = list(messages)
+        if self.down:
+            raise ConnectionError("the LLM can't be reached")
 
     @property
     def _llm_type(self) -> str:
@@ -170,7 +190,7 @@ class _ContractChatModel(BaseChatModel):
     def _generate(
         self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kw: Any
     ) -> ChatResult:
-        self.counter.value += 1
+        self._reach(messages)
         step = self.played.value
         self.played.value += 1
         if step < len(self.script):
@@ -180,8 +200,7 @@ class _ContractChatModel(BaseChatModel):
             message = AIMessage(content="", tool_calls=[{"name": self.tool_names[0], "args": {}, "id": f"call-{step}"}])
         else:
             message = AIMessage(content="I can't tell.")
-        n = self.tokens_per_call
-        message.usage_metadata = {"input_tokens": n, "output_tokens": 0, "total_tokens": n}
+        message.usage_metadata = self._usage()
         return ChatResult(generations=[ChatGeneration(message=message)])
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "_ContractChatModel":
@@ -189,8 +208,17 @@ class _ContractChatModel(BaseChatModel):
         return self.model_copy(update={"tool_names": names})
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
-        def answer(_: Any) -> BaseModel:
-            self.counter.value += 1
+        def answer(messages: Any) -> Any:
+            self._reach(messages)
+            if not kwargs.get("include_raw"):
+                return parse()
+            raw = AIMessage(content="{}", usage_metadata=self._usage())
+            try:
+                return {"raw": raw, "parsed": parse(), "parsing_error": None}
+            except (ValueError, ValidationError) as e:  # like LangChain: a parsing error is returned, not raised
+                return {"raw": raw, "parsed": None, "parsing_error": e}
+
+        def parse() -> BaseModel:
             if not self.answers:
                 raise ValueError("the model gave no structured answer")
             error: ValidationError | None = None
@@ -208,7 +236,8 @@ class _ContractChatModel(BaseChatModel):
 class FakeLlm(LlmProvider):
     """An LLM for contract tests. `answers` are what it says when asked for structured output.
     With keeps_calling_tools it never concludes, to exercise the agent's budget. `calls` counts every call.
-    Module tests may also give a script of (tool name, args) calls it makes first, and the tokens each reply uses."""
+    Module tests may also give a script of (tool name, args) calls it makes first, and the tokens each reply uses.
+    With down, every call fails like an unreachable provider. `last_prompt` is what it was last given."""
 
     def __init__(
         self,
@@ -216,8 +245,10 @@ class FakeLlm(LlmProvider):
         keeps_calling_tools: bool = False,
         script: list[tuple[str, dict[str, Any]]] | None = None,
         tokens_per_call: int = 0,
+        down: bool = False,
     ) -> None:
         self._counter = _Counter()
+        self._inbox = _Inbox()
         self._model = _ContractChatModel(
             answers=answers or [],
             keeps_calling_tools=keeps_calling_tools,
@@ -225,11 +256,17 @@ class FakeLlm(LlmProvider):
             script=script or [],
             tokens_per_call=tokens_per_call,
             played=_Counter(),
+            down=down,
+            inbox=self._inbox,
         )
 
     @property
     def calls(self) -> int:
         return self._counter.value
+
+    @property
+    def last_prompt(self) -> list[BaseMessage]:
+        return self._inbox.messages
 
     def chat_model(self) -> BaseChatModel:
         return self._model

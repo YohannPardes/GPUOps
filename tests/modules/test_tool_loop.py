@@ -3,11 +3,12 @@
 from datetime import timedelta
 from typing import Any
 
-from langchain_core.messages import BaseMessage, HumanMessage
+import pytest
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel
 
-from gpuops.agent.loop import TokenLedger, ToolLoop, Trace
+from gpuops.agent.loop import MAX_TOOL_OUTPUT_CHARS, AgentUnavailable, TokenLedger, ToolLoop, Trace
 from gpuops.domain.agent import Budget
 from tests.fakes import FakeClock, FakeLlm
 
@@ -43,21 +44,40 @@ def make_tools(clock: FakeClock) -> list[BaseTool]:
         clock.advance(20)
         return f"slow reading {next(readings)}"
 
-    return [read_sensor, same_answer, broken, slow]
+    @tool
+    def lookup(key: int) -> str:
+        """Looks a key up; nothing is ever found."""
+        return "not found"
+
+    @tool
+    def dump() -> str:
+        """A very long output."""
+        return "x" * (10 * MAX_TOOL_OUTPUT_CHARS)
+
+    return [read_sensor, same_answer, broken, slow, lookup, dump]
 
 
 def run(
-    llm: FakeLlm, budget: Budget = BUDGET, ledger: TokenLedger | None = None, clock: FakeClock | None = None
+    llm: FakeLlm,
+    budget: Budget = BUDGET,
+    ledger: TokenLedger | None = None,
+    clock: FakeClock | None = None,
+    messages: list[BaseMessage] | None = None,
 ) -> tuple[Verdict | None, Trace]:
     clock = clock or FakeClock()
     loop = ToolLoop(llm, ledger or TokenLedger(1_000_000, clock), clock, stall_after_calls=STALL)
     trace = Trace()
-    messages: list[BaseMessage] = [HumanMessage("Is the sensor healthy?")]
+    messages = messages if messages is not None else [HumanMessage("Is the sensor healthy?")]
     return loop.run(messages, make_tools(clock), budget, Verdict, trace), trace
 
 
 def script(*names: str) -> list[tuple[str, dict[str, Any]]]:
     return [(name, {}) for name in names]
+
+
+def lookups(n: int) -> list[tuple[str, dict[str, Any]]]:
+    """n calls that each ask something new, though the answer never changes."""
+    return [("lookup", {"key": k}) for k in range(n)]
 
 
 def test_the_model_calls_tools_then_concludes() -> None:
@@ -74,8 +94,8 @@ def test_a_model_that_cannot_conclude_gives_none() -> None:
     assert verdict is None
 
 
-def test_a_tool_that_fails_is_not_recorded_as_called() -> None:
-    _, trace = run(FakeLlm(answers=[{"healthy": True}], script=script("broken", "read_sensor")))
+def test_a_tool_that_fails_or_does_not_exist_is_not_recorded_as_called() -> None:
+    _, trace = run(FakeLlm(answers=[{"healthy": True}], script=script("broken", "no_such_tool", "read_sensor")))
 
     assert trace.tools_called == {"read_sensor"}
 
@@ -96,7 +116,17 @@ def test_calls_that_add_nothing_new_stall_the_run() -> None:
     _, trace = run(llm, budget=BUDGET.model_copy(update={"max_tool_calls": 100}))
 
     assert trace.exhausted is True
-    assert llm.calls <= STALL + 2  # the first new answer, the stalled calls, and the conclusion
+    assert llm.calls == STALL + 2  # the first call, the repeated ones, and the conclusion
+
+
+def test_asking_something_new_is_not_a_stall_even_if_the_answer_is_the_same() -> None:
+    llm = FakeLlm(answers=[{"healthy": True}], script=lookups(6))
+
+    verdict, trace = run(llm, budget=BUDGET.model_copy(update={"max_tool_calls": 100}))
+
+    assert trace.exhausted is False
+    assert verdict == Verdict(healthy=True)
+    assert llm.calls == 6 + 2  # six lookups, the reply that stops, and the conclusion
 
 
 def test_the_run_stops_when_its_time_is_up() -> None:
@@ -105,25 +135,53 @@ def test_the_run_stops_when_its_time_is_up() -> None:
     _, trace = run(llm, budget=BUDGET.model_copy(update={"max_tool_calls": 100, "timeout_s": 30}))
 
     assert trace.exhausted is True
-    assert llm.calls <= 2 + 1  # two 20 s calls pass 30 s, then the conclusion
+    assert llm.calls == 2 + 1  # two 20 s calls pass 30 s, then the conclusion
 
 
 def test_the_run_stops_when_its_tokens_are_spent() -> None:
-    llm = FakeLlm(script=script(*["read_sensor"] * 10), tokens_per_call=400)
+    llm = FakeLlm(script=lookups(10), tokens_per_call=400)
 
     _, trace = run(llm, budget=BUDGET.model_copy(update={"max_tool_calls": 100, "max_tokens": 1_000}))
 
     assert trace.exhausted is True
-    assert llm.calls <= 3 + 1  # three replies pass 1 000 tokens, then the conclusion
+    assert llm.calls == 3 + 1  # three replies pass 1 000 tokens, then the conclusion
 
 
-def test_every_run_spends_from_the_daily_cap() -> None:
+def test_the_daily_cap_cuts_a_run_short() -> None:
     clock = FakeClock()
-    ledger = TokenLedger(1_000, clock)
+    llm = FakeLlm(script=lookups(10), tokens_per_call=400)
 
-    run(FakeLlm(script=script(*["read_sensor"] * 10), tokens_per_call=400), ledger=ledger, clock=clock)
+    _, trace = run(
+        llm,
+        budget=Budget(max_tool_calls=100, timeout_s=30, max_tokens=1_000_000),
+        ledger=TokenLedger(1_000, clock),
+        clock=clock,
+    )
 
-    assert ledger.exhausted()
+    assert trace.exhausted is True
+    assert llm.calls == 3 + 1  # three replies pass the 1 000 daily tokens, then the conclusion
+
+
+def test_a_provider_that_fails_makes_the_agent_unavailable() -> None:
+    with pytest.raises(AgentUnavailable):
+        run(FakeLlm(answers=[{"healthy": True}], down=True))
+
+
+def test_the_model_sees_only_the_start_of_a_very_long_tool_output() -> None:
+    llm = FakeLlm(answers=[{"healthy": True}], script=script("dump"))
+
+    run(llm)
+
+    outputs = [m.content for m in llm.last_prompt if isinstance(m, ToolMessage)]
+    assert outputs and all(len(o) <= MAX_TOOL_OUTPUT_CHARS + 100 for o in outputs)
+
+
+def test_the_callers_messages_are_left_unchanged() -> None:
+    messages: list[BaseMessage] = [HumanMessage("Is the sensor healthy?")]
+
+    run(FakeLlm(answers=[{"healthy": True}], script=script("read_sensor")), messages=messages)
+
+    assert [m.content for m in messages] == ["Is the sensor healthy?"]
 
 
 def test_the_daily_cap_starts_again_the_next_day() -> None:

@@ -3,6 +3,7 @@ network; talking to a real model is opt-in under the `integration` marker."""
 
 import os
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from langchain_core.language_models import BaseChatModel
@@ -44,6 +45,22 @@ def test_the_chat_model_binds_tools_and_gives_structured_output(provider: LlmPro
     assert isinstance(model, BaseChatModel)
     model.bind_tools([get_fleet_status])
     model.with_structured_output(Verdict)
+
+
+def test_the_provider_reuses_one_chat_model(provider: LlmProvider) -> None:
+    assert provider.chat_model() is provider.chat_model()  # one HTTP client, so connections are reused
+
+
+@pytest.mark.parametrize(
+    ("provider", "timeout"),
+    [
+        (OllamaProvider("http://localhost:11434", "qwen3:8b", timeout_s=7), lambda m: m.client_kwargs["timeout"]),
+        (OpenAICompatProvider("gpt-5-mini", api_key="k", timeout_s=7), lambda m: m.request_timeout),
+    ],
+    ids=["ollama", "hosted"],
+)
+def test_a_request_never_waits_past_the_providers_timeout(provider: LlmProvider, timeout: Any) -> None:
+    assert timeout(provider.chat_model()) == 7
 
 
 @pytest.mark.parametrize(
