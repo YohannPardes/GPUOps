@@ -73,3 +73,10 @@ def test_two_providers_on_one_ledger_share_the_cap() -> None:
 
 def spent(ledger: TokenLedger) -> int:
     return ledger.daily_tokens - ledger.remaining()
+
+
+def test_a_structured_call_spends_too() -> None:
+    llm, ledger = metered(answers=[{"ok": True}])
+    llm.chat_model().with_structured_output(Verdict, include_raw=True).invoke([HumanMessage("ok?")])
+
+    assert spent(ledger) == TOKENS
