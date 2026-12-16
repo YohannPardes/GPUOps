@@ -14,10 +14,13 @@ from pydantic import BaseModel, ValidationError
 
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.decisions import Decision, Question
+from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
+from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
 from gpuops.knowledge.embedder import Embedder
 from gpuops.llm.base import LlmProvider
-from gpuops.notify.base import Notifier
+from gpuops.notify.base import NotificationFailed, Notifier
+from gpuops.storage.base import MetricsStore, RuleStore
 
 
 class FakeClock:
@@ -37,6 +40,57 @@ class RecordingNotifier(Notifier):
 
     def notify(self, notification: Notification) -> None:
         self.sent.append(notification)
+
+
+class FailingNotifier(Notifier):
+    """A channel that is down."""
+
+    def notify(self, notification: Notification) -> None:
+        raise NotificationFailed("channel down")
+
+
+class InMemoryRuleStore(RuleStore):
+    def __init__(self) -> None:
+        self._rules: dict[str, MonitoringRule] = {}
+
+    def save(self, rule: MonitoringRule) -> None:
+        self._rules[rule.id] = rule
+
+    def delete(self, rule_id: str) -> None:
+        self._rules.pop(rule_id, None)
+
+    def list(self) -> list[MonitoringRule]:
+        return list(self._rules.values())
+
+
+class InMemoryMetricsStore(MetricsStore):
+    """Raw batches only; the bucketed history isn't needed by the modules that use this fake."""
+
+    def __init__(self) -> None:
+        self._batches: list[TelemetryBatch] = []
+
+    def insert(self, batch: TelemetryBatch) -> None:
+        self._batches.append(batch)
+        self._batches.sort(key=lambda b: b.collected_at)
+
+    def latest(self, node_id: str) -> TelemetryBatch | None:
+        return next((b for b in reversed(self._batches) if b.node_id == node_id), None)
+
+    def recent(self, node_id: str, since: datetime) -> list[TelemetryBatch]:
+        return [b for b in self._batches if b.node_id == node_id and b.collected_at >= since]
+
+    def gpu_history(
+        self, node_id: str, gpu_index: int, since: datetime, until: datetime, step_s: int
+    ) -> list[GpuPoint]:
+        raise NotImplementedError
+
+    def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]:
+        raise NotImplementedError
+
+    def prune(self, before: datetime) -> int:
+        kept = [b for b in self._batches if b.collected_at >= before]
+        pruned, self._batches = len(self._batches) - len(kept), kept
+        return pruned
 
 
 class _Counter:
