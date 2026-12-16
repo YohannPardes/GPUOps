@@ -13,6 +13,8 @@ MB = 1024 * 1024
 
 
 class NvmlSource(TelemetrySource):
+    """Every GPU NVML sees on this machine, indexed in NVML order, plus host CPU and RAM from psutil."""
+
     def __init__(self, node_id: str, clock: Callable[[], datetime], nvml: Any = None, psutil: Any = None) -> None:
         """Initialises NVML. Raises when no NVIDIA driver is present. `nvml` and `psutil` default to the real
         pynvml and psutil modules; tests pass fakes with the same functions."""

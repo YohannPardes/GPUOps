@@ -1,4 +1,4 @@
-"""Telemetry of a Linux machine reached over SSH: nvidia-smi for the GPUs, free and vmstat for the host."""
+"""Telemetry of a Linux machine reached over SSH: nvidia-smi for the GPUs, free and /proc/stat for the host."""
 
 import os
 import subprocess
@@ -56,6 +56,9 @@ def ssh_runner(ssh: SshConfig) -> RunRemote:
 
 
 class SshSource(TelemetrySource):
+    """Runs one command per sample on the node through `run_remote` (ssh_runner in production, canned output in
+    tests) and parses its three sections."""
+
     def __init__(self, node_id: str, clock: Callable[[], datetime], run_remote: RunRemote) -> None:
         self._node_id = node_id
         self._clock = clock
@@ -93,10 +96,11 @@ class SshSource(TelemetrySource):
         return 100 * (total - idle - last_busy) / max(total - last_total, 1)
 
     def close(self) -> None:
-        pass  # each sample opens and closes its own connection
+        pass  # the shared SSH connection closes itself 60 s after the last sample (ControlPersist)
 
 
 def _rows(section: str) -> list[list[str]]:
+    """The CSV lines of a section, split into trimmed cells."""
     return [[cell.strip() for cell in line.split(",")] for line in section.strip().splitlines()]
 
 
