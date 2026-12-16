@@ -1,10 +1,12 @@
 """Fakes for the parts that would otherwise need a network, a model or a GPU."""
 
 import hashlib
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+import httpx
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -28,6 +30,7 @@ from gpuops.node_agent.executors.base import JobExecutor
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.storage.base import ActionStore, JobStore, MetricsStore, NodeStore, RuleStore
+from gpuops.telegram.transport import Button, ChatTransport, Incoming
 from gpuops_job import JobState
 
 
@@ -305,3 +308,69 @@ class InMemoryNodeStore(NodeStore):
 
     def list(self) -> list[Node]:
         return list(self._items.values())
+
+
+class ChatUser(ChatTransport):
+    """A chat transport played by the test: it records what the bot sends, and delivers what the user types
+    or presses on the next receive."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[int, str, list[list[Button]]]] = []
+        self._inbox: list[Incoming] = []
+
+    def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> None:
+        self.sent.append((chat_id, text, buttons or []))
+
+    def receive(self) -> list[Incoming]:
+        arrived, self._inbox = self._inbox, []
+        return arrived
+
+    def says(self, chat_id: int, text: str) -> None:
+        self._inbox.append(Incoming(chat_id=chat_id, text=text))
+
+    def presses(self, chat_id: int, button: Button) -> None:
+        self._inbox.append(Incoming(chat_id=chat_id, data=button.data))
+
+
+class FakeControlPlaneApi:
+    """The control plane's HTTP API for its clients: actions to approve or reject, and questions.
+    `client` is what a client is given; `calls` lists every request as "METHOD /path"."""
+
+    def __init__(self, pending: Sequence[str] = (), answer: str = "All good.", failing: bool = False) -> None:
+        self.status = {action_id: "pending" for action_id in pending}
+        self.answer = answer
+        self.failing = failing  # every request answers 500
+        self.calls: list[str] = []
+        self.questions: list[str] = []
+        self.client = httpx.Client(transport=httpx.MockTransport(self._handle), base_url="http://control-plane")
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(f"{request.method} {request.url.path}")
+        parts = request.url.path.strip("/").split("/")
+        if self.failing:
+            return httpx.Response(500)
+        if parts == ["api", "questions"]:
+            self.questions.append(json.loads(request.content)["question"])
+            grounded = {"evidence": [], "knowledge_sources": [], "confidence": "high", "insufficient_evidence": False}
+            return httpx.Response(200, json={"answer": self.answer, **grounded})
+        if parts[:2] == ["api", "actions"] and len(parts) == 4:
+            action_id, verb = parts[2], parts[3]
+            if action_id not in self.status:
+                return httpx.Response(404)
+            if self.status[action_id] != "pending":
+                return httpx.Response(409)
+            self.status[action_id] = {"approve": "approved", "reject": "rejected"}[verb]
+            return httpx.Response(200, json=self._proposal(action_id))
+        return httpx.Response(404)
+
+    def _proposal(self, action_id: str) -> dict[str, Any]:
+        return {
+            "id": action_id,
+            "kind": "provision_node",
+            "params": {},
+            "reason": "a job needs more VRAM than local GPUs have",
+            "permission": "approval",
+            "status": self.status[action_id],
+            "idempotency_key": action_id,
+            "created_at": "2026-12-14T09:00:00+00:00",
+        }
