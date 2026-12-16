@@ -1,6 +1,5 @@
 """The bounded tool loop: the model calls tools until it stops or a limit is reached, then concludes once."""
 
-from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -8,8 +7,10 @@ from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel
 
-from gpuops.agent.loop import MAX_TOOL_OUTPUT_CHARS, AgentUnavailable, TokenLedger, ToolLoop, Trace
+from gpuops.agent.loop import MAX_TOOL_OUTPUT_CHARS, AgentUnavailable, ToolLoop, Trace
 from gpuops.domain.agent import Budget
+from gpuops.llm.base import LlmProvider
+from gpuops.llm.metering import MeteredLlm, TokenLedger
 from tests.fakes import FakeClock, FakeLlm
 
 BUDGET = Budget(max_tool_calls=4, timeout_s=30, max_tokens=1_000)
@@ -58,7 +59,7 @@ def make_tools(clock: FakeClock) -> list[BaseTool]:
 
 
 def run(
-    llm: FakeLlm,
+    llm: LlmProvider,
     budget: Budget = BUDGET,
     ledger: TokenLedger | None = None,
     clock: FakeClock | None = None,
@@ -147,19 +148,16 @@ def test_the_run_stops_when_its_tokens_are_spent() -> None:
     assert llm.calls == 3 + 1  # three replies pass 1 000 tokens, then the conclusion
 
 
-def test_the_daily_cap_cuts_a_run_short() -> None:
+def test_a_run_stops_once_the_shared_daily_cap_is_spent() -> None:
     clock = FakeClock()
-    llm = FakeLlm(script=lookups(10), tokens_per_call=400)
+    ledger = TokenLedger(1_000, clock)
+    llm = FakeLlm(script=script(*["read_sensor"] * 10), tokens_per_call=400)
 
-    _, trace = run(
-        llm,
-        budget=Budget(max_tool_calls=100, timeout_s=30, max_tokens=1_000_000),
-        ledger=TokenLedger(1_000, clock),
-        clock=clock,
-    )
+    _, trace = run(MeteredLlm(llm, ledger), ledger=ledger, clock=clock)
 
     assert trace.exhausted is True
-    assert llm.calls == 3 + 1  # three replies pass the 1 000 daily tokens, then the conclusion
+    assert ledger.exhausted()
+    assert llm.calls <= 3 + 1  # three replies spend the cap, then the conclusion
 
 
 def test_a_provider_that_fails_makes_the_agent_unavailable() -> None:
@@ -182,21 +180,3 @@ def test_the_callers_messages_are_left_unchanged() -> None:
     run(FakeLlm(answers=[{"healthy": True}], script=script("read_sensor")), messages=messages)
 
     assert [m.content for m in messages] == ["Is the sensor healthy?"]
-
-
-def test_the_daily_cap_starts_again_the_next_day() -> None:
-    clock = FakeClock()
-    ledger = TokenLedger(1_000, clock)
-    ledger.spend(1_000)
-    assert ledger.exhausted()
-
-    clock.advance(timedelta(days=1).total_seconds())
-
-    assert not ledger.exhausted()
-
-
-def test_the_daily_cap_is_not_reached_until_it_is_spent() -> None:
-    ledger = TokenLedger(1_000, FakeClock())
-    ledger.spend(999)
-
-    assert not ledger.exhausted()

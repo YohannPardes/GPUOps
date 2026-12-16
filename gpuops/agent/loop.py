@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from gpuops.agent.prompts import CONCLUDE
 from gpuops.domain.agent import Budget
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.metering import TokenLedger
 
 MAX_TOOL_OUTPUT_CHARS = 8_000  # what the model sees of one tool's output; the rest is cut
 
@@ -29,28 +30,6 @@ class Trace:
     docs_retrieved: set[str] = field(default_factory=set)  # knowledge doc ids the tools returned
     actions_filed: list[str] = field(default_factory=list)  # ActionProposal ids
     exhausted: bool = False  # the run was stopped (budget, stall or daily cap) while the model still wanted tools
-
-
-class TokenLedger:
-    """The daily token cap shared by all runs. It starts again at midnight UTC of the injected clock."""
-
-    def __init__(self, daily_tokens: int, clock: Callable[[], datetime]) -> None:
-        self._daily_tokens = daily_tokens
-        self._clock = clock
-        self._day = clock().date()
-        self._spent = 0
-
-    def spend(self, tokens: int) -> None:
-        self._roll_over()
-        self._spent += tokens
-
-    def exhausted(self) -> bool:
-        self._roll_over()
-        return self._spent >= self._daily_tokens
-
-    def _roll_over(self) -> None:
-        if (today := self._clock().date()) != self._day:
-            self._day, self._spent = today, 0
 
 
 class ToolLoop:
@@ -86,9 +65,8 @@ class ToolLoop:
                 trace.exhausted = True
                 break
             reply = _provider_call(lambda: model.invoke(messages))
-            used = _tokens(reply)
-            tokens += used
-            self._ledger.spend(used)
+            # the run's own budget; the daily ledger is charged by the metered provider, for every module's calls
+            tokens += _tokens(reply)
             messages.append(reply)
             tool_calls = reply.tool_calls if isinstance(reply, AIMessage) else []
             if not tool_calls:
