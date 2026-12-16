@@ -1,8 +1,5 @@
 """A cloud provider that rents imaginary machines instantly. For demos and evaluation: costs nothing."""
 
-from collections.abc import Callable
-from datetime import datetime
-
 from gpuops.domain.fleet import CloudOffer, Gpu, GpuModel, GpuOffer, GpuRequirement, Node
 from gpuops.fleet.cloud.base import CloudProvider
 
@@ -10,10 +7,9 @@ from gpuops.fleet.cloud.base import CloudProvider
 class SimulatedProvider(CloudProvider):
     name = "simulated"
 
-    def __init__(self, offers: list[GpuOffer], catalog: dict[str, GpuModel], clock: Callable[[], datetime]) -> None:
+    def __init__(self, offers: list[GpuOffer], catalog: dict[str, GpuModel]) -> None:
         self._offers = offers
         self._catalog = catalog  # the fleet.yaml GPU models, for VRAM
-        self._clock = clock
         self._nodes: dict[str, Node] = {}
         self._rented = 0  # never reused, so every node gets its own id
 

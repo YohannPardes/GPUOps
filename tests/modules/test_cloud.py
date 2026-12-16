@@ -8,7 +8,6 @@ import pytest
 from gpuops.domain.fleet import GpuModel, GpuOffer, GpuRequirement
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.fleet.cloud.simulated import SimulatedProvider
-from tests.fakes import FakeClock
 
 CATALOG = {
     "rtx-4090": GpuModel(name="NVIDIA GeForce RTX 4090", vram_gb=24, power_limit_w=450),
@@ -18,11 +17,12 @@ OFFERS = [
     GpuOffer(model="a100-80gb", gpus=2, cost_per_hour=3.2),
     GpuOffer(model="rtx-4090", gpus=1, cost_per_hour=0.7),
     GpuOffer(model="a100-80gb", gpus=1, cost_per_hour=1.6),
+    GpuOffer(model="a100-80gb", gpus=1, cost_per_hour=1.9),  # same machine, another price
 ]
 
 
 def simulated() -> CloudProvider:
-    return SimulatedProvider(OFFERS, CATALOG, FakeClock())
+    return SimulatedProvider(OFFERS, CATALOG)
 
 
 @pytest.fixture(params=[simulated], ids=["simulated"])
@@ -45,6 +45,11 @@ def test_offers_respect_gpu_count_models_and_cost_cap(provider: CloudProvider) -
     assert {o.model for o in provider.offers(GpuRequirement(min_vram_gb=10, models=["rtx-4090"]))} == {"rtx-4090"}
     assert all(o.cost_per_hour <= 1.0 for o in provider.offers(GpuRequirement(min_vram_gb=10, max_cost_per_hour=1.0)))
     assert provider.offers(GpuRequirement(min_vram_gb=500)) == []
+
+
+def test_every_offer_has_its_own_id(provider: CloudProvider) -> None:
+    ids = [o.offer_id for o in provider.offers(GpuRequirement(min_vram_gb=10))]
+    assert len(ids) == len(set(ids))
 
 
 def test_a_provisioned_node_matches_its_offer_and_waits_for_its_agent(provider: CloudProvider) -> None:

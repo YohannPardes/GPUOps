@@ -1,11 +1,13 @@
 """Cloud burst: the cheapest cloud GPU a job fits on, within the job's and the fleet's limits, rented only once
 a person approved it."""
 
+import pytest
+
 from gpuops.actions.service import ActionService
 from gpuops.domain.actions import ActionProposal
-from gpuops.domain.fleet import CloudConfig, CloudOffer, CloudProviderConfig, GpuModel, GpuOffer
+from gpuops.domain.fleet import CloudConfig, CloudOffer, CloudProviderConfig, GpuModel, GpuOffer, GpuRequirement, Node
 from gpuops.domain.jobs import JobSpec
-from gpuops.fleet.cloud.burst import CloudBurst
+from gpuops.fleet.cloud.burst import CloudBurst, OverCloudLimits
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from tests.fakes import FakeClock, InMemoryActionStore, InMemoryNodeStore, RecordingNotifier
 
@@ -20,15 +22,34 @@ OFFERS = [
 ]
 
 
-def burst(max_nodes: int = 2, max_cost_per_hour: float = 5.0, allowed_models: list[str] | None = None) -> CloudBurst:
+class OtherCloud(SimulatedProvider):
+    name = "other"
+
+
+class DownCloud(SimulatedProvider):
+    """A provider whose API is unreachable."""
+
+    name = "down"
+
+    def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
+        raise ConnectionError("provider API timed out")
+
+
+def burst(
+    max_nodes: int = 2,
+    max_cost_per_hour: float = 5.0,
+    allowed_models: list[str] | None = None,
+    extra: list[SimulatedProvider] | None = None,
+    settings: dict[str, CloudProviderConfig] | None = None,
+) -> CloudBurst:
+    providers = [SimulatedProvider(OFFERS, CATALOG), *(extra or [])]
     config = CloudConfig(
         max_nodes=max_nodes,
         max_cost_per_hour=max_cost_per_hour,
         idle_stop_minutes=15,
-        providers={"simulated": CloudProviderConfig(allowed_models=allowed_models or [], offers=OFFERS)},
+        providers={"simulated": CloudProviderConfig(allowed_models=allowed_models or [])} | (settings or {}),
     )
-    providers = {"simulated": SimulatedProvider(OFFERS, CATALOG, FakeClock())}
-    return CloudBurst(providers, config, InMemoryNodeStore())
+    return CloudBurst({p.name: p for p in providers}, config, InMemoryNodeStore())
 
 
 def job(vram_gb: float, gpus: int = 1, allow_cloud: bool = True, cap: float | None = None) -> JobSpec:
@@ -83,11 +104,67 @@ def test_a_stopped_node_no_longer_counts() -> None:
     assert b.cheapest_offer(job(40)) is not None
 
 
+def test_renting_past_the_fleet_limits_is_refused_even_with_an_offer_in_hand() -> None:
+    """Two offers picked while nothing was rented, both approved: only the first fits."""
+    b = burst(max_nodes=1)
+    first, second = offer_for(b, job(40)), offer_for(b, job(10))
+
+    b.provision(first)
+    with pytest.raises(OverCloudLimits):
+        b.provision(second)
+
+    b = burst(max_cost_per_hour=2.0)
+    first, second = offer_for(b, job(40)), offer_for(b, job(10))
+    b.provision(first)
+    with pytest.raises(OverCloudLimits):
+        b.provision(second)  # 1.6 + 0.7 is over 2.0
+
+
+def test_could_hold_tells_waiting_from_rejecting() -> None:
+    b = burst(max_nodes=1)
+    b.provision(offer_for(b, job(40)))
+
+    assert b.cheapest_offer(job(40)) is None
+    assert b.could_hold(job(40))  # once the rented node stops
+    assert not b.could_hold(job(40, allow_cloud=False))
+    assert not b.could_hold(job(40, cap=1.0))
+    assert not b.could_hold(job(500))
+    assert not burst(max_cost_per_hour=1.0).could_hold(job(40))  # over the fleet's cap even with nothing rented
+
+
+def test_the_cheapest_offer_is_picked_across_enabled_providers() -> None:
+    cheap = [GpuOffer(model="a100-80gb", gpus=1, cost_per_hour=1.1)]
+
+    assert offer_for(burst(extra=[OtherCloud(cheap, CATALOG)]), job(40)).provider == "other"
+    disabled = {"other": CloudProviderConfig(enabled=False)}
+    assert offer_for(burst(extra=[OtherCloud(cheap, CATALOG)], settings=disabled), job(40)).provider == "simulated"
+
+
+def test_a_provider_that_is_down_does_not_block_the_others() -> None:
+    assert offer_for(burst(extra=[DownCloud(OFFERS, CATALOG)]), job(40)).provider == "simulated"
+
+
+def test_providers_must_be_keyed_by_their_own_name() -> None:
+    config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15)
+    with pytest.raises(ValueError):
+        CloudBurst({"runpod": SimulatedProvider(OFFERS, CATALOG)}, config, InMemoryNodeStore())
+
+
+def test_only_rented_nodes_can_be_stopped() -> None:
+    local = Node(id="pc", kind="local", status="online", gpus=[])
+    b = CloudBurst({}, CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15), InMemoryNodeStore(local))
+
+    with pytest.raises(KeyError):
+        b.stop("never-rented")
+    with pytest.raises(KeyError):
+        b.stop("pc")
+
+
 def test_a_job_bursts_to_cloud_only_after_approval() -> None:
     """The module end to end: an offer becomes a provision_node proposal, rented once a person approves."""
     nodes, notifier = InMemoryNodeStore(), RecordingNotifier()
     config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15)
-    b = CloudBurst({"simulated": SimulatedProvider(OFFERS, CATALOG, FakeClock())}, config, nodes)
+    b = CloudBurst({"simulated": SimulatedProvider(OFFERS, CATALOG)}, config, nodes)
 
     def provision(proposal: ActionProposal) -> None:
         b.provision(CloudOffer.model_validate(proposal.params["offer"]))

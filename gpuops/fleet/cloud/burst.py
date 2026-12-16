@@ -9,6 +9,10 @@ from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.storage.base import NodeStore
 
 
+class OverCloudLimits(Exception):
+    """Renting this offer would go over max_nodes or max_cost_per_hour."""
+
+
 class CloudBurst:
     def __init__(self, providers: Mapping[str, CloudProvider], config: CloudConfig, nodes: NodeStore) -> None:
         self._providers = providers
@@ -36,6 +40,11 @@ class CloudBurst:
                 )
                 offers += provider.offers(need)
         return min(offers, key=lambda o: o.cost_per_hour, default=None)
+
+    def could_hold(self, spec: JobSpec) -> bool:
+        """Whether some enabled provider could ever take the job within its own limits, whatever is rented now.
+        False means waiting won't help: reject the job. True with no cheapest_offer means wait for a node to stop."""
+        raise NotImplementedError
 
     def provision(self, offer: CloudOffer) -> Node:
         """Rent the offer from its provider and record the node, "provisioning" until its agent reports."""

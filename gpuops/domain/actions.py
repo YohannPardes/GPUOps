@@ -16,7 +16,8 @@ ActionKind = Literal[
     "create_monitoring_rule",
     "send_notification",
 ]
-ApprovalStatus = Literal["pending", "approved", "rejected", "executed", "failed"]
+# "executing": its handler has started. A run cut short stays there and is never run again.
+ApprovalStatus = Literal["pending", "approved", "rejected", "executing", "executed", "failed"]
 
 
 class ActionProposal(BaseModel):
@@ -29,3 +30,4 @@ class ActionProposal(BaseModel):
     status: ApprovalStatus
     idempotency_key: str  # the same proposal is executed at most once
     created_at: datetime
+    error: str | None = None  # why it failed
