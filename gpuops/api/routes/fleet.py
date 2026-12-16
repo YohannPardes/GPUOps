@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from gpuops.api.schemas import NodeView
+from gpuops.domain.fleet import NodeView
 
 router = APIRouter(prefix="/api/fleet", tags=["fleet"])
 

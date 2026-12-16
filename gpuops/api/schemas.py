@@ -6,7 +6,6 @@ ActionProposal); the views here combine several records or hide what a client sh
 
 from pydantic import BaseModel, Field
 
-from gpuops.domain.fleet import Gpu, Node
 from gpuops.domain.jobs import Job
 
 # --- jobs ---
@@ -17,22 +16,6 @@ class JobView(Job):
 
     next_checkpoint_in_s: float | None = None  # from the average gap between its checkpoints, or the spec's hint
     remaining_s: float | None = None  # from its progress rate
-
-
-# --- fleet ---
-
-
-class GpuView(Gpu):
-    """A GPU with its latest measurements (None until the node first reports)."""
-
-    vram_total_gb: float  # from the fleet.yaml catalog
-    utilization_pct: float | None = None
-    memory_used_mb: float | None = None
-    temperature_c: float | None = None
-
-
-class NodeView(Node):
-    gpus: list[GpuView]  # the same GPUs, with their measurements
 
 
 # --- agent ---
