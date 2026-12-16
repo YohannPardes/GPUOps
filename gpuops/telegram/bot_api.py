@@ -12,6 +12,9 @@ LIMIT = 4096  # the most characters one message may hold (Telegram counts UTF-16
 
 
 class TelegramBotApi(ChatTransport):
+    """Sends with sendMessage and receives with getUpdates long polling (no webhook), each call waiting up to
+    `poll_timeout_s` for news. Texts over Telegram's limit are split; buttons go under the last part."""
+
     def __init__(
         self,
         token: str,

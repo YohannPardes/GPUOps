@@ -18,6 +18,8 @@ VERBS = {"approve": "approved", "reject": "rejected"}  # a button's data is "<ve
 
 
 class ApiResponse(Protocol):
+    """The part of an HTTP response the bot reads."""
+
     status_code: int
 
     def json(self) -> Any: ...
@@ -52,6 +54,7 @@ class TelegramBot(Notifier):
         self._background = background
 
     def notify(self, notification: Notification) -> None:
+        """Send it to the admin chat. Raises NotificationFailed if the chat service refused it or was down."""
         lines = [f"{ICONS[notification.severity]} {notification.title}", notification.text]
         if notification.node_id:
             lines.append(f"Node: {notification.node_id}")

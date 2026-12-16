@@ -10,6 +10,8 @@ class TransportFailed(Exception):
 
 
 class Button(BaseModel):
+    """A button under a message. Telegram caps `data` at 64 bytes."""
+
     label: str
     data: str  # what comes back when it is pressed
 
@@ -23,6 +25,8 @@ class Incoming(BaseModel):
 
 
 class ChatTransport(ABC):
+    """A chat service the bot talks through. Implementations: TelegramBotApi, and ChatUser in tests/fakes.py."""
+
     @abstractmethod
     def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> None:
         """Send a message of any length, with rows of buttons under it. Raises TransportFailed."""
