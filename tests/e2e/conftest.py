@@ -16,13 +16,13 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from gpuops.api.schemas import JobView, NodeOrders, NodeView
+from gpuops.api.schemas import JobView, NodeView
 from gpuops.container import Dependencies, System, build_system
 from gpuops.domain.actions import ActionProposal
 from gpuops.domain.agent import AgentLimits, Budget
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.incidents import IncidentReport
-from gpuops.domain.jobs import SchedulingConfig
+from gpuops.domain.jobs import NodeOrders, SchedulingConfig
 from gpuops.fleet.cloud.simulated import SimulatedProvider
 from gpuops.knowledge.vector_store import InMemoryVectorStore
 from tests.fakes import FakeClock, FakeLlm, HashEmbedder, RecordingNotifier, UnavailableDecisions

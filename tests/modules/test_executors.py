@@ -7,8 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from gpuops.api.schemas import Assignment
-from gpuops.domain.jobs import RunState
+from gpuops.domain.jobs import Assignment, RunState
 from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
 from gpuops.node_agent.executors.subprocess import SubprocessExecutor
 from gpuops_job import JobState
@@ -71,10 +70,12 @@ def test_a_job_that_exits_with_an_error_fails_and_its_error_is_in_the_logs(execu
     assert "CUDA out of memory" in executor.logs(handle)
 
 
-def test_the_job_only_sees_its_gpus(executor: JobExecutor) -> None:
-    handle = run(executor, "import os; print(os.environ['CUDA_VISIBLE_DEVICES'])", [1, 2])
+def test_the_job_only_sees_its_gpus_numbered_as_nvml_numbers_them(executor: JobExecutor) -> None:
+    script = "import os; print(os.environ['CUDA_VISIBLE_DEVICES'], os.environ.get('CUDA_DEVICE_ORDER'))"
+    handle = run(executor, script, [1, 2])
     finished(executor, handle)
-    assert executor.logs(handle)[-1] == "1,2"
+    # CUDA's default order is fastest first; NVML, and so fleet.yaml and telemetry, use PCI bus order
+    assert executor.logs(handle)[-1] == "1,2 PCI_BUS_ID"
 
 
 def test_a_stop_request_makes_a_checkpointing_job_save_and_resume_later(executor: JobExecutor) -> None:

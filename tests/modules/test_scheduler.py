@@ -7,9 +7,8 @@ from typing import Any
 
 import pytest
 
-from gpuops.api.schemas import JobStatusReport
 from gpuops.domain.fleet import GpuState
-from gpuops.domain.jobs import JobSpec, SchedulingConfig
+from gpuops.domain.jobs import JobSpec, JobStatusReport, SchedulingConfig
 from gpuops.scheduler.estimates import remaining_s
 from gpuops.scheduler.placement import BestFitPlacement
 from gpuops.scheduler.scheduler import Scheduler, UnknownJob

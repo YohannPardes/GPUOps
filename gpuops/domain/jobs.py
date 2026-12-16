@@ -60,3 +60,34 @@ class Job(BaseModel):
     checkpoints_this_run: int = 0
     first_checkpoint_at: datetime | None = None  # of the current run
     last_checkpoint_at: datetime | None = None
+
+
+# --- what the control plane and a node agent tell each other about jobs ---
+
+
+class Assignment(BaseModel):
+    """A job the node agent must start, with the GPUs it may use."""
+
+    job_id: str
+    command: list[str]
+    gpu_indices: list[int]
+    resume: bool = False  # the job ran before and checkpointed: it should load its checkpoint
+
+
+class NodeOrders(BaseModel):
+    """What a node agent must do now: start these jobs, ask these to stop at their next checkpoint, and kill these
+    at once (cancelled: unsaved work is lost)."""
+
+    start: list[Assignment] = []
+    stop: list[str] = []  # job ids
+    kill: list[str] = []  # job ids
+
+
+class JobStatusReport(BaseModel):
+    """What a node agent reports about a job it runs. It may report a running job again to update progress."""
+
+    status: RunState  # checkpointed: saved and exited on request
+    exit_code: int | None = None
+    log_tail: list[str] = []  # the last lines of output, kept for investigations
+    progress: float | None = Field(default=None, ge=0, le=1)
+    checkpoint_at: datetime | None = None  # when the job last reached a checkpoint

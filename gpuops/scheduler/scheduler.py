@@ -4,9 +4,8 @@ reports. Deterministic: no LLM."""
 from collections.abc import Callable
 from datetime import datetime
 
-from gpuops.api.schemas import Assignment, JobStatusReport, NodeOrders
 from gpuops.domain.fleet import GpuState
-from gpuops.domain.jobs import Job, JobSpec, JobStatus
+from gpuops.domain.jobs import Assignment, Job, JobSpec, JobStatus, JobStatusReport, NodeOrders
 from gpuops.scheduler.placement import PlacementPolicy
 from gpuops.storage.base import JobStore
 

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from gpuops.api.schemas import Assignment, NodeOrders
+from gpuops.domain.jobs import Assignment, NodeOrders
 from gpuops.node_agent.agent import NodeAgent
 from gpuops_job import CHECKPOINTED_EXIT_CODE
 from tests.fakes import FakeControlPlane, FakeExecutor, ListSource
@@ -19,10 +19,13 @@ class Rig:
         self.control = FakeControlPlane()
         self.agent = NodeAgent("ws", ListSource([batch("ws", T0), batch("ws", T0)]), self.executor, self.control)
 
-    def order(self, start: tuple[str, ...] = (), stop: tuple[str, ...] = (), resume: bool = False) -> None:
+    def order(
+        self, start: tuple[str, ...] = (), stop: tuple[str, ...] = (), kill: tuple[str, ...] = (), resume: bool = False
+    ) -> None:
         self.control.next_orders = NodeOrders(
             start=[Assignment(job_id=j, command=["python", "t.py"], gpu_indices=[0], resume=resume) for j in start],
             stop=list(stop),
+            kill=list(kill),
         )
 
     def statuses(self, job_id: str) -> list[str]:
@@ -150,3 +153,25 @@ def test_a_failed_telemetry_push_does_not_stop_job_reports_or_orders(rig: Rig) -
     rig.agent.step()
     assert rig.executor.started == [("j1", [0])]
     assert rig.statuses("j1") == ["running", "running"]
+
+
+def test_a_kill_order_ends_the_job_at_once_and_reports_it_failed_once(rig: Rig) -> None:
+    rig.order(start=("j1",))
+    rig.agent.step()
+    rig.order(kill=("j1",))
+    rig.agent.step()
+    rig.agent.step()
+
+    assert rig.executor.states["j1"] == "failed"
+    assert rig.statuses("j1") == ["running", "running", "failed"]
+
+
+def test_a_kill_order_for_a_job_it_never_started_is_reported_failed_once(rig: Rig) -> None:
+    # the job was cancelled between being assigned and being picked up: the control plane must hear it is gone
+    rig.order(kill=("j1",))
+    rig.agent.step()
+    rig.order()
+    rig.agent.step()
+
+    assert rig.executor.started == []
+    assert rig.statuses("j1") == ["failed"]
