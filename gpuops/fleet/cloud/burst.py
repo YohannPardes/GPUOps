@@ -21,6 +21,8 @@ class OfferUnavailable(LookupError):
 
 
 class CloudBurst:
+    """Picks offers within the fleet's cloud limits, rents them and stops them, keeping the NodeStore in step."""
+
     def __init__(self, providers: Mapping[str, CloudProvider], config: CloudConfig, nodes: NodeStore) -> None:
         """providers is keyed by each provider's name: offers and nodes find their provider by it."""
         if wrong := [key for key, p in providers.items() if key != p.name]:
