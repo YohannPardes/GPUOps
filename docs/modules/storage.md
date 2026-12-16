@@ -11,11 +11,11 @@
 | `MetricsStore` | Telemetry batches and bucketed history | `SqliteMetricsStore` | `FleetState`, `Monitor`, agent tools |
 | `NodeStore` | Nodes from `fleet.yaml` and rented cloud nodes, with their status | `SqliteNodeStore` | `FleetState`, `CloudBurst`, `Monitor`, `RuleBook`, agent tools |
 | `JobStore` | Every job ever submitted | `SqliteJobStore` | `Scheduler`, agent tools |
-| `IncidentStore` | Incident reports | `SqliteIncidentStore` | Not wired yet |
+| `IncidentStore` | Incident reports | `SqliteIncidentStore` | `IncidentDesk`, the incident routes |
 | `RuleStore` | The user's monitoring rules (built-in rules aren't stored) | `SqliteRuleStore` | `RuleBook` |
 | `ActionStore` | Action proposals and their approval status | `SqliteActionStore` | `ActionService` |
 
-Each SQLite class takes the database path, and all of them can share one file. Only `gpuops/container.py` chooses the implementations. Its `build_system(fleet, db_path, ...)` is still a stub.
+Each SQLite class takes the database path, and all of them can share one file. Only `gpuops/container.py` chooses the implementations: `build_system(fleet, db_path, ...)` puts every store on the one file at `db_path`.
 
 ## Contracts
 
@@ -52,7 +52,7 @@ These rules are written in the ABC docstrings and checked by the contract tests.
 
 ## Config
 
-The only setting is the database file path that `build_system` receives. There are no environment variables. Retention isn't configurable yet.
+The only setting is the database file path that `build_system` receives. There are no environment variables. Raw telemetry is kept 7 days (`TELEMETRY_RETENTION` in `gpuops/container.py`), which isn't configurable yet.
 
 ## Testing
 
@@ -70,7 +70,7 @@ uv run pytest tests/modules/test_storage.py
 
 ## Known limits
 
-- **Pruning:** nothing calls `prune` yet, so telemetry grows until retention is wired into the control plane.
+- **Pruning:** the tick calls `prune` with a 7 day cutoff, and history older than that goes too. Nothing keeps a downsampled copy for longer.
 - **Times without a timezone:** the domain models accept them. `latest` returns them as saved, but history returns aware UTC times, and comparing the two raises `TypeError`. On a machine not set to UTC, the stored instant also shifts. The fix is `AwareDatetime` in `gpuops/domain`.
 - **Schema changes:** records are JSON with no schema version. If a domain model gains a required field, reading older rows fails, and so far the only fix is a fresh database.
 - **List size:** lists have no limit or paging, and `JobStore.list()` with no statuses reads every job ever stored.
