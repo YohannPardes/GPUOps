@@ -10,6 +10,7 @@ import pytest
 from gpuops.api.schemas import JobStatusReport
 from gpuops.domain.fleet import GpuState
 from gpuops.domain.jobs import JobSpec, SchedulingConfig
+from gpuops.scheduler.estimates import remaining_s
 from gpuops.scheduler.placement import BestFitPlacement
 from gpuops.scheduler.scheduler import Scheduler, UnknownJob
 from gpuops_job import CHECKPOINTED_EXIT_CODE
@@ -29,9 +30,8 @@ class Bench:
     def __init__(self) -> None:
         self.clock = FakeClock()
         ids: Iterator[int] = count(1)
-        self.scheduler = Scheduler(
-            InMemoryJobStore(), BestFitPlacement(SCHEDULING), self.clock, lambda: f"job-{next(ids)}"
-        )
+        self.store = InMemoryJobStore()
+        self.scheduler = Scheduler(self.store, BestFitPlacement(SCHEDULING), self.clock, lambda: f"job-{next(ids)}")
         self.gpus = [
             GpuState(
                 node_id="a",
@@ -222,3 +222,48 @@ def test_a_report_for_a_job_not_placed_on_the_node_is_refused(bench: Bench) -> N
         bench.scheduler.report("b", job_id, JobStatusReport(status="running"))
     with pytest.raises(UnknownJob):
         bench.report("nope", "running")
+
+
+def test_a_job_waiting_for_its_victims_keeps_the_room_they_free(bench: Bench) -> None:
+    first = bench.running(12, importance=1, checkpointable=True)
+    second = bench.running(12, importance=1, checkpointable=True)
+    high = bench.submit(15, importance=3)  # 6 GB free: one 12 GB job must stop
+    small = bench.submit(5, importance=0)  # would fit in the 6 GB, but they are promised to `high`
+    bench.cycle()
+    assert bench.status(small) == "queued"
+
+    [victim] = bench.scheduler.orders("a").stop
+    bench.report(victim, "checkpointed")
+    bench.cycle()
+
+    assert (bench.status(high), bench.status(victim), bench.status(small)) == ("assigned", "queued", "queued")
+    assert bench.scheduler.orders("a").stop == []  # nothing else is stopped
+    assert {bench.status(first), bench.status(second)} == {"queued", "running"}
+
+
+def test_the_time_left_of_a_resumed_job_follows_the_pace_of_its_new_run(bench: Bench) -> None:
+    low = bench.running(importance=1, checkpointable=True)
+    bench.report(low, "running", progress=0.5)
+    high = bench.submit(BIG, importance=3)
+    bench.cycle()
+    bench.report(low, "checkpointed")
+    bench.cycle()
+    bench.start(high)
+    bench.report(high, "succeeded", exit_code=0)
+    bench.cycle()
+    bench.start(low)  # resumes at 50%
+    bench.clock.advance(10 * 60)
+    bench.report(low, "running", progress=0.55)  # 5% in 10 minutes: 90 minutes left
+
+    job = bench.scheduler.get(low)
+    assert job and remaining_s(job, bench.clock()) == pytest.approx(90 * 60)
+
+
+def test_a_cycle_that_changes_nothing_writes_nothing(bench: Bench) -> None:
+    bench.running(BIG)
+    bench.submit(BIG)
+    bench.submit(BIG)
+    bench.cycle()
+    writes = bench.store.writes
+    bench.cycle()
+    assert bench.store.writes == writes

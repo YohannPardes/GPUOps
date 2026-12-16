@@ -117,8 +117,28 @@ def test_queue_when_it_could_fit_later_and_reject_when_it_never_can(policy: Plac
 
 def test_gpus_over_the_jobs_cost_cap_are_ignored(policy: PlacementPolicy) -> None:
     gpus = [gpu("pricey", kind="cloud", cost=3.0), gpu("cheap", kind="cloud", cost=1.0)]
-    assert policy.place(job(10, max_cost_per_hour=2.0), gpus, [], RESERVE, NOW).node_id == "cheap"
-    assert policy.place(job(10, max_cost_per_hour=0.5), gpus, [], RESERVE, NOW).decision == "reject"
+    assert policy.place(job(10, allow_cloud=True, max_cost_per_hour=2.0), gpus, [], RESERVE, NOW).node_id == "cheap"
+    assert policy.place(job(10, allow_cloud=True, max_cost_per_hour=0.5), gpus, [], RESERVE, NOW).decision == "reject"
+
+
+def test_cloud_gpus_are_used_only_by_jobs_that_allow_cloud(policy: PlacementPolicy) -> None:
+    gpus = [gpu("local", total=80), gpu("cloud", total=24, kind="cloud", cost=2.0)]
+    assert policy.place(job(10), gpus, [], RESERVE, NOW).node_id == "local"
+    assert (
+        policy.place(job(40), [gpu("cloud", total=80, kind="cloud", cost=2.0)], [], RESERVE, NOW).decision == "reject"
+    )
+
+
+def test_the_cheapest_gpu_wins_before_the_best_fit(policy: PlacementPolicy) -> None:
+    gpus = [gpu("local", total=80), gpu("cloud", total=24, kind="cloud", cost=2.0)]
+    assert policy.place(job(10, allow_cloud=True), gpus, [], RESERVE, NOW).node_id == "local"
+
+
+def test_running_on_another_node_beats_stopping_a_job(policy: PlacementPolicy) -> None:
+    running = [running_job("low", 25, node="a", importance=1, progress=0.1)]
+    gpus = [gpu("a", committed=25), gpu("b", total=80)]
+    placement = policy.place(job(20, importance=3), gpus, running, RESERVE, NOW)
+    assert (placement.decision, placement.node_id) == ("run", "b")
 
 
 # --- preemption ---

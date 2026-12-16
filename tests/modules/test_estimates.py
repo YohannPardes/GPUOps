@@ -24,6 +24,12 @@ def test_remaining_time_follows_the_pace_of_the_current_run() -> None:
     assert remaining_s(running(progress=1.0), at(20)) == 0
 
 
+def test_after_a_resume_only_the_progress_of_this_run_counts() -> None:
+    resumed = running(progress=0.55, progress_at_start=0.5, resume_count=1)  # 5% in 10 minutes
+    assert remaining_s(resumed, at(10)) == pytest.approx(90 * 60)
+    assert remaining_s(running(progress=0.5, progress_at_start=0.5), at(10)) is None  # no pace yet
+
+
 def test_no_remaining_time_without_progress() -> None:
     assert remaining_s(running(), at(20)) is None
     assert remaining_s(running(progress=0.0), at(20)) is None

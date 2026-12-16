@@ -6,12 +6,13 @@ from gpuops.domain.jobs import Job
 
 
 def remaining_s(job: Job, now: datetime) -> float | None:
-    """Seconds left at the current run's pace (progress over time since it started), or None while the job has
-    reported no progress."""
-    if not job.progress or job.started_at is None:
+    """Seconds left at the current run's pace (progress made since it started or resumed, over the time since),
+    or None until this run has made progress."""
+    done_this_run = (job.progress or 0) - (job.progress_at_start or 0)
+    if done_this_run <= 0 or job.progress is None or job.started_at is None:
         return None
     elapsed = (now - job.started_at).total_seconds()
-    return elapsed * (1 - job.progress) / job.progress
+    return elapsed * (1 - job.progress) / done_this_run
 
 
 def next_checkpoint_in_s(job: Job, now: datetime) -> float | None:

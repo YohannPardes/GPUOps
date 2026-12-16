@@ -54,15 +54,9 @@ class Job(BaseModel):
     finished_at: datetime | None = None
     exit_code: int | None = None
     log_tail: list[str] = []  # last output lines reported by the node agent
-    progress: float | None = Field(default=None, ge=0, le=1)  # reported by the job itself
+    progress: float | None = Field(default=None, ge=0, le=1)  # reported by the job itself, over all its runs
+    progress_at_start: float | None = Field(default=None, ge=0, le=1)  # of the current run: where it resumed
     resume_count: int = 0
     checkpoints_this_run: int = 0
     first_checkpoint_at: datetime | None = None  # of the current run
     last_checkpoint_at: datetime | None = None
-
-
-class JobHandle(BaseModel):
-    """How a node agent's executor refers to a job it started."""
-
-    job_id: str
-    pid: int

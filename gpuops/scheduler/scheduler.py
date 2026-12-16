@@ -35,40 +35,46 @@ class Scheduler:
 
     def jobs(self, status: JobStatus | None = None) -> list[Job]:
         """In the order jobs are offered a GPU: highest importance first, then oldest."""
-        jobs = self._jobs.list([status] if status else None)
-        return sorted(jobs, key=lambda j: (-j.spec.importance, j.submitted_at))
+        return _in_offer_order(self._jobs.list([status] if status else None))
 
     def cycle(self, gpus: list[GpuState], vram_reserve_gb: float) -> None:
         """Offer every queued job a GPU, in the order of jobs(). `gpus` carry what is measured; the VRAM committed to
         each GPU is counted here from the jobs placed on it. A job that needs others to make room asks them to
-        stop at their next checkpoint, and waits until they have."""
+        stop at their next checkpoint, and holds that room until they have, so no less important job takes it."""
         placed = self._jobs.list(["assigned", "running", "stopping"])
-        gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, placed)}) for g in gpus]
         stopping = {j.id for j in placed if j.status == "stopping"}
-        for job in self.jobs("queued"):
-            if job.placement and set(job.placement.preempt_job_ids) & stopping:
+        queued = self.jobs("queued")
+        waiting = [j for j in queued if _waits_for(j, stopping)]
+        holding = placed + waiting  # VRAM is committed to these
+        gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, holding)}) for g in gpus]
+        for job in queued:
+            if _waits_for(job, stopping):
                 continue  # its room is being made
             running = [j for j in placed if j.status == "running"]
             placement = self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
+            if placement == job.placement and placement.decision == "queue":
+                continue  # still waiting for the same reason: nothing to write
             job.placement = placement
-            if placement.decision == "run":
-                job.status = "assigned"
-                placed.append(job)
-                gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, placed)}) for g in gpus]
-            elif placement.decision == "reject":
+            if placement.decision == "reject":
                 job.status = "rejected"
                 job.finished_at = self._clock()
-            elif placement.decision == "preempt":
+            elif placement.decision in ("run", "preempt"):
+                if placement.decision == "run":
+                    job.status = "assigned"
+                    placed.append(job)
                 for victim in placed:
                     if victim.id in placement.preempt_job_ids:
                         victim.status = "stopping"
                         stopping.add(victim.id)
                         self._jobs.save(victim)
+                holding.append(job)
+                gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, holding)}) for g in gpus]
             self._jobs.save(job)
 
     def orders(self, node_id: str) -> NodeOrders:
         """Jobs assigned to the node that it must start (resume when they ran before), and jobs it must stop."""
-        on_node = [j for j in self.jobs() if j.placement and j.placement.node_id == node_id]
+        live = _in_offer_order(self._jobs.list(["assigned", "stopping"]))  # not every job ever stored
+        on_node = [j for j in live if j.placement and j.placement.node_id == node_id]
         start = [
             Assignment(
                 job_id=j.id, command=j.spec.command, gpu_indices=j.placement.gpu_indices, resume=j.resume_count > 0
@@ -90,11 +96,12 @@ class Scheduler:
         ):
             raise UnknownJob(job_id)
         now = self._clock()
+        previous_progress = job.progress
         job.log_tail = report.log_tail or job.log_tail
         job.progress = report.progress if report.progress is not None else job.progress
         if report.status == "running":
-            if job.status == "assigned":  # a new run starts
-                job.status, job.started_at = "running", now
+            if job.status == "assigned":  # a new run starts, from where the last one stopped
+                job.status, job.started_at, job.progress_at_start = "running", now, previous_progress
                 job.checkpoints_this_run, job.first_checkpoint_at, job.last_checkpoint_at = 0, None, None
             if report.checkpoint_at and report.checkpoint_at != job.last_checkpoint_at:
                 job.checkpoints_this_run += 1
@@ -109,8 +116,17 @@ class Scheduler:
         return job
 
 
+def _in_offer_order(jobs: list[Job]) -> list[Job]:
+    return sorted(jobs, key=lambda j: (-j.spec.importance, j.submitted_at))
+
+
+def _waits_for(job: Job, stopping: set[str]) -> bool:
+    """Whether a queued job is waiting for jobs it asked to stop."""
+    return job.placement is not None and bool(set(job.placement.preempt_job_ids) & stopping)
+
+
 def _committed(gpu: GpuState, placed: list[Job]) -> float:
-    """VRAM promised to the jobs placed on this GPU."""
+    """VRAM promised to the jobs placed on this GPU, or waiting for room on it."""
     return sum(
         j.spec.estimated_vram_gb
         for j in placed
