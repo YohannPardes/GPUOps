@@ -19,7 +19,7 @@ ActionHandler = Callable[[ActionProposal], None]  # does the work; raises when i
 
 
 class ActionNotFound(LookupError):
-    pass
+    """No proposal has this id."""
 
 
 class NotPending(Exception):
@@ -27,6 +27,9 @@ class NotPending(Exception):
 
 
 class ActionService:
+    """Files proposals, takes a person's approve or reject, and runs approved ones through the handler for
+    their kind. The only place an action's status changes."""
+
     def __init__(
         self,
         store: ActionStore,

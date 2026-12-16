@@ -9,6 +9,8 @@ from gpuops.fleet.cloud.base import CloudProvider
 
 
 class CachedProvider(CloudProvider):
+    """Caches offers per requirement for ttl_s seconds; everything else goes straight to the inner provider."""
+
     def __init__(self, inner: CloudProvider, ttl_s: float, clock: Callable[[], datetime]) -> None:
         self.name = inner.name
         self._inner = inner

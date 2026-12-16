@@ -5,6 +5,8 @@ from gpuops.fleet.cloud.base import CloudProvider
 
 
 class SimulatedProvider(CloudProvider):
+    """Lists the offers given (fleet.yaml's simulated offers) and keeps rented nodes in memory only."""
+
     name = "simulated"
 
     def __init__(self, offers: list[GpuOffer], catalog: dict[str, GpuModel]) -> None:
