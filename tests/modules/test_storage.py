@@ -88,6 +88,48 @@ def test_prune_deletes_old_samples_only(open_store: Callable[[type], Any]) -> No
     assert [b.collected_at for b in store.recent("a", since=at(0))] == [at(20)]
 
 
+def test_recent_reads_only_its_node(open_store: Callable[[type], Any]) -> None:
+    store: MetricsStore = open_store(MetricsStore)
+    store.insert(batch("a", at(0)))
+    store.insert(batch("b", at(1)))
+
+    assert [b.node_id for b in store.recent("a", since=at(0))] == ["a"]
+    assert store.recent("nobody", since=at(0)) == []
+
+
+def test_history_covers_since_to_until_inclusive_with_memory_peaks_and_throttling(
+    open_store: Callable[[type], Any],
+) -> None:
+    store: MetricsStore = open_store(MetricsStore)
+    store.insert(batch("a", at(-1), mem_mb=99999.0))  # before the range
+    store.insert(batch("a", at(0), mem_mb=1000.0))
+    store.insert(batch("a", at(5), mem_mb=3000.0, throttle=["sw_thermal_slowdown"]))
+    store.insert(batch("a", at(10), mem_mb=500.0))
+    store.insert(batch("a", at(11), mem_mb=99999.0))  # after the range
+
+    first, last = store.gpu_history("a", 0, since=at(0), until=at(10), step_s=10)
+
+    assert (first.memory_used_mb, first.memory_used_max_mb, first.throttled) == (2000.0, 3000.0, True)
+    assert (last.ts, last.memory_used_mb, last.throttled) == (at(10), 500.0, False)
+
+
+def test_each_gpu_of_a_node_has_its_own_history(open_store: Callable[[type], Any]) -> None:
+    store: MetricsStore = open_store(MetricsStore)
+    store.insert(batch("a", at(0), gpu_index=0, util=10.0))
+    store.insert(batch("a", at(0), gpu_index=1, util=90.0))
+
+    [point] = store.gpu_history("a", 1, since=at(0), until=at(10), step_s=10)
+    assert point.utilization_pct == 90.0
+
+
+def test_telemetry_survives_a_restart(open_store: Callable[[type], Any]) -> None:
+    open_store(MetricsStore).insert(batch("a", at(0), util=42.0))
+
+    reopened: MetricsStore = open_store(MetricsStore)
+    assert reopened.latest("a") == batch("a", at(0), util=42.0)
+    assert len(reopened.gpu_history("a", 0, since=at(0), until=at(10), step_s=10)) == 1
+
+
 # --- records ---
 
 
@@ -122,6 +164,8 @@ def test_jobs_are_saved_by_id_and_listed_by_status(open_store: Callable[[type], 
     assert reopened.get("1") == job("1", "assigned")
     assert sorted(j.id for j in reopened.list()) == ["1", "2"]
     assert [j.id for j in reopened.list(statuses=["running"])] == ["2"]
+    assert sorted(j.id for j in reopened.list(statuses=["running", "assigned"])) == ["1", "2"]
+    assert reopened.list(statuses=[]) == []
     assert reopened.get("nobody") is None
 
 
@@ -198,3 +242,18 @@ def test_actions_are_found_by_id_by_idempotency_key_and_by_status(open_store: Ca
     assert reopened.find_by_key("cancel:3") is None
     assert [p.id for p in reopened.list(statuses=["approved"])] == ["p1"]
     assert sorted(p.id for p in reopened.list()) == ["p1", "p2"]
+
+
+def test_every_store_can_share_one_database_file(open_store: Callable[[type], Any]) -> None:
+    jobs: JobStore = open_store(JobStore)
+    actions: ActionStore = open_store(ActionStore)
+    rules: RuleStore = open_store(RuleStore)
+    jobs.save(job("x", "queued"))
+    actions.save(proposal("x", "pending", "k"))
+    rules.save(rule("x"))
+
+    assert jobs.get("x") == job("x", "queued")
+    assert actions.get("x") == proposal("x", "pending", "k")
+    assert rules.list() == [rule("x")]
+    assert open_store(NodeStore).list() == []
+    assert open_store(IncidentStore).list() == []
