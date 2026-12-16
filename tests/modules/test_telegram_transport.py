@@ -11,10 +11,11 @@ import httpx
 import pytest
 
 from gpuops.telegram.bot_api import TelegramBotApi
-from gpuops.telegram.transport import Button, ChatTransport, Incoming
+from gpuops.telegram.transport import Button, ChatTransport, Incoming, TransportFailed
 from tests.fakes import ChatUser
 
 CHAT = 42
+TELEGRAM_LIMIT = 4096  # the most characters one Telegram message may hold
 
 
 class User(Protocol):
@@ -30,6 +31,7 @@ class FakeTelegram:
     def __init__(self) -> None:
         self.messages: list[dict[str, Any]] = []
         self.answered: list[str] = []
+        self.refusing: dict[str, int] = {}  # method -> the HTTP status it answers instead
         self._updates: list[dict[str, Any]] = []
         self._ids = itertools.count(1)
 
@@ -43,7 +45,11 @@ class FakeTelegram:
     def handle(self, request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[-1]
         body = json.loads(request.content) if request.content else dict(request.url.params)
+        if method in self.refusing:
+            return httpx.Response(self.refusing[method], json={"ok": False})
         if method == "sendMessage":
+            if len(body["text"]) > TELEGRAM_LIMIT:
+                return httpx.Response(400, json={"ok": False, "description": "message is too long"})
             self.messages.append(body)
             return httpx.Response(200, json={"ok": True, "result": {}})
         if method == "getUpdates":
@@ -56,30 +62,38 @@ class FakeTelegram:
         return httpx.Response(404, json={"ok": False})
 
 
-def bot_api() -> tuple[ChatTransport, User]:
+Chat = tuple[ChatTransport, User, Callable[[], list[str]]]  # the last one lists the texts that reached the chat
+
+
+def fake_bot_api() -> tuple[TelegramBotApi, FakeTelegram]:
     telegram = FakeTelegram()
     http = httpx.Client(transport=httpx.MockTransport(telegram.handle))
     return TelegramBotApi("123:token", http, poll_timeout_s=0), telegram
 
 
-def recording() -> tuple[ChatTransport, User]:
+def bot_api() -> Chat:
+    transport, telegram = fake_bot_api()
+    return transport, telegram, lambda: [m["text"] for m in telegram.messages]
+
+
+def recording() -> Chat:
     user = ChatUser()
-    return user, user
+    return user, user, lambda: [text for _, text, _ in user.sent]
 
 
 @pytest.fixture(params=[bot_api, recording], ids=["bot_api", "recording"])
-def chat(request: pytest.FixtureRequest) -> tuple[ChatTransport, User]:
-    make: Callable[[], tuple[ChatTransport, User]] = request.param
+def chat(request: pytest.FixtureRequest) -> Chat:
+    make: Callable[[], Chat] = request.param
     return make()
 
 
-def test_nothing_arrives_until_the_user_writes(chat: tuple[ChatTransport, User]) -> None:
-    transport, _ = chat
+def test_nothing_arrives_until_the_user_writes(chat: Chat) -> None:
+    transport, _, _ = chat
     assert transport.receive() == []
 
 
-def test_texts_and_presses_arrive_in_order_and_only_once(chat: tuple[ChatTransport, User]) -> None:
-    transport, user = chat
+def test_texts_and_presses_arrive_in_order_and_only_once(chat: Chat) -> None:
+    transport, user, _ = chat
     user.says(CHAT, "hello")
     user.presses(CHAT, Button(label="Approve", data="yes-please"))
 
@@ -90,15 +104,28 @@ def test_texts_and_presses_arrive_in_order_and_only_once(chat: tuple[ChatTranspo
     assert transport.receive() == [Incoming(chat_id=CHAT, text="again")]
 
 
-def test_sending_with_and_without_buttons_works(chat: tuple[ChatTransport, User]) -> None:
-    transport, _ = chat
+def test_sending_with_and_without_buttons_works(chat: Chat) -> None:
+    transport, _, delivered = chat
     transport.send(CHAT, "plain")
     transport.send(CHAT, "choose", [[Button(label="Approve", data="a"), Button(label="Reject", data="r")]])
 
+    assert delivered() == ["plain", "choose"]
+
+
+def test_a_long_text_arrives_whole(chat: Chat) -> None:
+    transport, _, delivered = chat
+    text = "".join(f"line {i}\n" for i in range(2000))  # about 18,000 characters
+
+    transport.send(CHAT, text)
+
+    assert "".join(delivered()) == text
+
+
+# --- the Bot API's own promises ---
+
 
 def test_the_bot_api_sends_buttons_as_an_inline_keyboard_and_answers_presses() -> None:
-    telegram = FakeTelegram()
-    transport = TelegramBotApi("123:token", httpx.Client(transport=httpx.MockTransport(telegram.handle)), 0)
+    transport, telegram = fake_bot_api()
 
     transport.send(CHAT, "choose", [[Button(label="Approve", data="a"), Button(label="Reject", data="r")]])
     telegram.presses(CHAT, Button(label="Approve", data="a"))
@@ -111,8 +138,48 @@ def test_the_bot_api_sends_buttons_as_an_inline_keyboard_and_answers_presses() -
     assert len(telegram.answered) == 1  # so the button stops spinning on the phone
 
 
+def test_a_long_text_is_split_under_telegrams_limit_with_the_buttons_under_the_last_part() -> None:
+    transport, telegram = fake_bot_api()
+
+    transport.send(CHAT, "x" * 10_000, [[Button(label="Approve", data="a")]])
+
+    assert len(telegram.messages) > 1
+    assert all(len(m["text"]) <= TELEGRAM_LIMIT for m in telegram.messages)
+    assert ["reply_markup" in m for m in telegram.messages] == [False] * (len(telegram.messages) - 1) + [True]
+
+
+def test_a_refused_send_is_a_transport_failure() -> None:
+    transport, telegram = fake_bot_api()
+    telegram.refusing["sendMessage"] = 500
+
+    with pytest.raises(TransportFailed):
+        transport.send(CHAT, "hello")
+
+
+def test_an_unreachable_telegram_loses_nothing() -> None:
+    transport, telegram = fake_bot_api()
+    telegram.says(CHAT, "hello")
+    telegram.refusing["getUpdates"] = 502
+
+    with pytest.raises(TransportFailed):
+        transport.receive()
+
+    del telegram.refusing["getUpdates"]
+    assert transport.receive() == [Incoming(chat_id=CHAT, text="hello")]
+
+
+def test_a_press_too_old_to_answer_still_arrives_with_everything_before_it() -> None:
+    transport, telegram = fake_bot_api()
+    telegram.says(CHAT, "hello")
+    telegram.presses(CHAT, Button(label="Approve", data="a"))
+    telegram.refusing["answerCallbackQuery"] = 400  # Telegram's answer once a press is about 15 minutes old
+
+    assert transport.receive() == [Incoming(chat_id=CHAT, text="hello"), Incoming(chat_id=CHAT, data="a")]
+
+
 @pytest.mark.integration
 def test_the_real_bot_api_sends_a_message() -> None:
-    transport = TelegramBotApi(os.environ["TELEGRAM_BOT_TOKEN"])
-    transport.send(int(os.environ["TELEGRAM_CHAT_ID"]), "GPUOps integration test", [[Button(label="OK", data="ok")]])
-    transport.receive()
+    token, chat_id = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    if not (token and chat_id):
+        pytest.skip("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set")
+    TelegramBotApi(token).send(int(chat_id), "GPUOps integration test", [[Button(label="OK", data="ok")]])

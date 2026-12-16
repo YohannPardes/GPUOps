@@ -31,7 +31,7 @@ from gpuops.node_agent.executors.base import JobExecutor
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.storage.base import ActionStore, JobStore, MetricsStore, NodeStore, RuleStore
-from gpuops.telegram.transport import Button, ChatTransport, Incoming
+from gpuops.telegram.transport import Button, ChatTransport, Incoming, TransportFailed
 from gpuops_job import JobState
 
 
@@ -337,13 +337,16 @@ class InMemoryNodeStore(NodeStore):
 
 class ChatUser(ChatTransport):
     """A chat transport played by the test: it records what the bot sends, and delivers what the user types
-    or presses on the next receive."""
+    or presses on the next receive. While `down`, sending fails."""
 
     def __init__(self) -> None:
         self.sent: list[tuple[int, str, list[list[Button]]]] = []
+        self.down = False
         self._inbox: list[Incoming] = []
 
     def send(self, chat_id: int, text: str, buttons: list[list[Button]] | None = None) -> None:
+        if self.down:
+            raise TransportFailed("chat is down")
         self.sent.append((chat_id, text, buttons or []))
 
     def receive(self) -> list[Incoming]:

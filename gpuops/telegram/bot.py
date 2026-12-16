@@ -1,5 +1,7 @@
 """The bot: sends notifications to the administrator's chat and turns what they answer into API calls."""
 
+from collections.abc import Callable
+from threading import Event
 from typing import Any, Protocol
 
 from gpuops.domain.incidents import Answer
@@ -30,10 +32,23 @@ class TelegramBot(Notifier):
     - Approvals: a pressed button approves or rejects the action through the API, and the bot says how it went.
     - Chat: any text is asked to the agent through POST /api/questions, and the bot replies with its answer."""
 
-    def __init__(self, transport: ChatTransport, api: Api, admin_chat_id: int) -> None:
+    def __init__(
+        self,
+        transport: ChatTransport,
+        api: Api,
+        admin_chat_id: int,
+        background: Callable[[Callable[[], None]], object] = lambda job: job(),
+    ) -> None:
+        """`background` runs a question's slow agent call, e.g. ThreadPoolExecutor(4).submit, so button presses
+        are not held up behind it. The default runs it right away."""
         self._transport = transport
         self._api = api
         self._admin = admin_chat_id
+        self._background = background
+
+    def run(self, stop: Event, retry_s: float = 5.0) -> None:
+        """Poll until `stop` is set. While the chat service is unreachable, retry every `retry_s` seconds."""
+        raise NotImplementedError
 
     def notify(self, notification: Notification) -> None:
         lines = [f"{ICONS[notification.severity]} {notification.title}", notification.text]

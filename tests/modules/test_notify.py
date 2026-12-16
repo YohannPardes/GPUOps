@@ -12,7 +12,8 @@ from gpuops.domain.notifications import Notification
 from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.notify.ntfy import NtfyNotifier
 from gpuops.notify.router import NotificationRouter
-from tests.fakes import FailingNotifier, RecordingNotifier
+from gpuops.telegram.bot import TelegramBot
+from tests.fakes import ChatUser, FailingNotifier, FakeControlPlaneApi, RecordingNotifier
 
 Delivered = Callable[[], list[str]]  # the texts that reached the far end
 
@@ -33,11 +34,14 @@ def fake_ntfy(status: int = 200) -> tuple[NtfyNotifier, list[httpx.Request]]:
     return NtfyNotifier("https://ntfy.example/gpuops", client=client), received
 
 
-@pytest.fixture(params=["router", "ntfy"])
+@pytest.fixture(params=["router", "ntfy", "telegram"])
 def channel(request: pytest.FixtureRequest) -> Iterator[tuple[Notifier, Delivered]]:
     if request.param == "router":
         recording = RecordingNotifier()
         yield NotificationRouter([(recording, "info")]), lambda: [f"{n.title} {n.text}" for n in recording.sent]
+    elif request.param == "telegram":
+        chat = ChatUser()
+        yield TelegramBot(chat, FakeControlPlaneApi().client, admin_chat_id=1), lambda: [t for _, t, _ in chat.sent]
     else:
         ntfy, received = fake_ntfy()
         yield ntfy, lambda: [f"{r.headers.get('Title', '')} {r.content.decode()}" for r in received]
