@@ -12,8 +12,20 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
+from gpuops.api.schemas import JobStatusReport, NodeOrders
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.decisions import Decision, Question
+from gpuops.domain.jobs import Job, JobHandle, JobStatus, RunState
+from gpuops.domain.notifications import Notification
+from gpuops.domain.telemetry import TelemetryBatch
+from gpuops.knowledge.embedder import Embedder
+from gpuops.llm.base import LlmProvider
+from gpuops.node_agent.control_plane import ControlPlane
+from gpuops.node_agent.executors.base import JobExecutor
+from gpuops.node_agent.sources.base import TelemetrySource
+from gpuops.notify.base import Notifier
+from gpuops.storage.base import JobStore
+from gpuops_job import JobState
 from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
 from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
@@ -185,3 +197,84 @@ class UnavailableDecisions(DecisionModel):
 
     def decide(self, state: dict[str, Any], questions: dict[str, Question]) -> dict[str, Decision]:
         raise DecisionUnavailable("no decision model in tests")
+
+
+class InMemoryJobStore(JobStore):
+    def __init__(self) -> None:
+        self._jobs: dict[str, Job] = {}
+
+    def save(self, job: Job) -> None:
+        self._jobs[job.id] = job
+
+    def get(self, job_id: str) -> Job | None:
+        return self._jobs.get(job_id)
+
+    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]:
+        return [j for j in self._jobs.values() if statuses is None or j.status in statuses]
+
+
+class FakeExecutor(JobExecutor):
+    """Runs nothing. The test sets what each job's process does with `finish` and `checkpoint`."""
+
+    def __init__(self) -> None:
+        self.started: list[tuple[str, list[int]]] = []
+        self.stop_requests: list[str] = []
+        self.states: dict[str, RunState] = {}
+        self.job_states: dict[str, JobState] = {}
+
+    def start(self, job: Job, gpu_indices: list[int]) -> JobHandle:
+        self.started.append((job.id, gpu_indices))
+        self.states[job.id] = "running"
+        return JobHandle(job_id=job.id, pid=len(self.started))
+
+    def status(self, handle: JobHandle) -> RunState:
+        return self.states[handle.job_id]
+
+    def progress(self, handle: JobHandle) -> JobState:
+        return self.job_states.get(handle.job_id, JobState())
+
+    def logs(self, handle: JobHandle, tail: int = 200) -> list[str]:
+        return [f"{handle.job_id} {self.states[handle.job_id]}"][-tail:]
+
+    def request_stop(self, handle: JobHandle) -> None:
+        self.stop_requests.append(handle.job_id)
+
+    def kill(self, handle: JobHandle) -> None:
+        self.states[handle.job_id] = "failed"
+
+    def finish(self, job_id: str, state: RunState) -> None:
+        self.states[job_id] = state
+
+    def checkpoint(self, job_id: str, progress: float, at: datetime) -> None:
+        self.job_states[job_id] = JobState(progress, at)
+
+
+class FakeControlPlane(ControlPlane):
+    """Hands out the orders the test sets, and records everything the node agent sends."""
+
+    def __init__(self) -> None:
+        self.next_orders = NodeOrders()
+        self.batches: list[TelemetryBatch] = []
+        self.reports: list[tuple[str, str, JobStatusReport]] = []
+
+    def push_telemetry(self, batch: TelemetryBatch) -> None:
+        self.batches.append(batch)
+
+    def orders(self, node_id: str) -> NodeOrders:
+        return self.next_orders
+
+    def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None:
+        self.reports.append((node_id, job_id, report))
+
+
+class ListSource(TelemetrySource):
+    """Gives its batches in order, then None."""
+
+    def __init__(self, batches: list[TelemetryBatch]) -> None:
+        self._batches = list(batches)
+
+    def sample(self) -> TelemetryBatch | None:
+        return self._batches.pop(0) if self._batches else None
+
+    def close(self) -> None:
+        pass
