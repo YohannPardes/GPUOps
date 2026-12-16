@@ -3,6 +3,7 @@ The router sends each channel what reaches its lowest severity, e.g. Telegram fr
 
 import os
 from collections.abc import Callable, Iterator
+from email.header import decode_header, make_header
 
 import httpx
 import pytest
@@ -44,7 +45,12 @@ def channel(request: pytest.FixtureRequest) -> Iterator[tuple[Notifier, Delivere
         yield TelegramBot(chat, FakeControlPlaneApi().client, admin_chat_id=1), lambda: [t for _, t, _ in chat.sent]
     else:
         ntfy, received = fake_ntfy()
-        yield ntfy, lambda: [f"{r.headers.get('Title', '')} {r.content.decode()}" for r in received]
+        yield ntfy, lambda: [f"{_title(r)} {r.content.decode()}" for r in received]
+
+
+def _title(request: httpx.Request) -> str:
+    """The Title header as ntfy reads it: plain ASCII, or RFC 2047 encoded."""
+    return str(make_header(decode_header(request.headers.get("Title", ""))))
 
 
 # --- the Notifier contract ---
@@ -57,6 +63,15 @@ def test_a_notification_is_delivered_with_its_title_and_text(channel: tuple[Noti
 
     [text] = delivered()
     assert "Node ws silent" in text and "something happened" in text
+
+
+def test_a_title_beyond_ascii_arrives_intact(channel: tuple[Notifier, Delivered]) -> None:
+    notifier, delivered = channel
+
+    notifier.notify(note("warning", title="GPU above 85°C 🔥"))
+
+    [text] = delivered()
+    assert "GPU above 85°C 🔥" in text
 
 
 # --- the router ---

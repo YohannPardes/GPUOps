@@ -4,7 +4,7 @@ they raise. Deterministic: no LLM involved once a rule exists."""
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Severity = Literal["info", "warning", "critical"]  # lowest first
 Metric = Literal[
@@ -25,6 +25,12 @@ class Condition(BaseModel):
     op: Comparator
     threshold: float
     for_s: float = Field(default=0, ge=0)  # must hold this long before it counts
+
+    @model_validator(mode="after")
+    def _percent_in_range(self) -> "Condition":
+        if self.metric.endswith("_pct") and not 0 <= self.threshold <= 100:
+            raise ValueError(f"{self.metric} is a percentage: threshold {self.threshold} is outside 0 to 100")
+        return self
 
 
 class RuleDraft(BaseModel):
