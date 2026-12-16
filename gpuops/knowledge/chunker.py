@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from itertools import zip_longest
 
@@ -61,10 +62,25 @@ class Chunker:
 
             # phase 1: split the element into pieces that fit next to the heading-path prefix
             limit = self.max_length - self.length_func(self._prefix(heading_path))
-            section.extend((piece, element.page) for piece in self._chunk_element(element, limit))
+            # a hard cut can leave a run of spaces on its own: nothing to retrieve
+            section.extend((piece, element.page) for piece in self._chunk_element(element, limit) if piece.strip())
 
         chunks.extend(self._pack_section(doc, (title, *(text for _, text in headings)), section))
-        return chunks
+        return self._unique_ids(chunks)
+
+    @staticmethod
+    def _unique_ids(chunks: list[Chunk]) -> list[Chunk]:
+        """The same text twice in a section gives the same id: the repeats get their occurrence number too."""
+        seen: Counter[str] = Counter()
+        unique = []
+        for chunk in chunks:
+            if seen[chunk.id]:
+                chunk = chunk.model_copy(
+                    update={"id": str(uuid.uuid5(CHUNK_NAMESPACE, f"{chunk.id}|{seen[chunk.id]}"))}
+                )
+            seen[chunk.id] += 1
+            unique.append(chunk)
+        return unique
 
     @staticmethod
     def _title(doc: Document) -> tuple[int | None, str]:
@@ -74,10 +90,21 @@ class Chunker:
                 return index, element.text
         return None, doc.metadata.title
 
-    @staticmethod
-    def _prefix(heading_path: tuple[str, ...]) -> str:
-        """Every chunk starts with its heading path, so it reads (and embeds) on its own."""
-        return f"{' > '.join(heading_path)}\n\n" if heading_path else ""
+    def _prefix(self, heading_path: tuple[str, ...]) -> str:
+        """Every chunk starts with its heading path, so it reads (and embeds) on its own.
+        The prefix takes at most half of max_length, so the text keeps room: a too-long path drops its middle
+        headings, then its title, and as a last resort the nearest heading is cut short."""
+        budget = self.max_length // 2
+
+        def join(parts: list[str]) -> str:
+            return f"{' > '.join(parts)}\n\n" if parts else ""
+
+        parts = [part for part in heading_path if part.strip()]  # an empty title names nothing
+        while len(parts) > 1 and self.length_func(join(parts)) > budget:
+            parts.pop(1 if len(parts) > 2 else 0)
+        if parts and self.length_func(join(parts)) > budget:
+            parts = [self._split_recursive(parts[0], (" ",), budget - self.length_func(join([""])))[0].rstrip()]
+        return join(parts)
 
     def _pack_section(
         self, doc: Document, heading_path: tuple[str, ...], pieces: list[tuple[str, int | None]]
@@ -124,10 +151,8 @@ class Chunker:
         return chunks
 
     def _chunk_element(self, elem: Element, limit: int) -> list[str]:
-        """This function chunks the text of an element into smaller pieces if it exceeds the limit
-        It never cuts a phrase in the middle, a table mid row, or a code block in the middle.
-        As much as possible.
-        """
+        """The element's text in pieces of at most limit, cut between sentences, table rows or code lines
+        whenever possible."""
         # code first: it is always fenced, even when it fits
         if elem.kind == "code":
             return self._chunk_code(elem, limit)
@@ -301,7 +326,7 @@ class Chunker:
                 continue
 
             candidate = f"{current}\n{command}" if current else command
-            if self.length_func(candidate) <= budget or not current:
+            if self.length_func(candidate) <= budget:
                 current = candidate
             else:
                 chunks.append(current)

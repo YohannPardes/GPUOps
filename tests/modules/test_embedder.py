@@ -3,6 +3,7 @@ then the OpenAI-compatible adapter's own HTTP behaviour (batching, retries, back
 
 import hashlib
 import json
+import os
 from collections.abc import Callable
 
 import httpx
@@ -43,9 +44,25 @@ def text_vectors(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"data": data})
 
 
-@pytest.fixture(params=["hash", "openai-compat"])
+def server_embedder() -> OpenAICompatEmbedder:
+    """A real embedding server, e.g. Ollama: EMBEDDINGS_URL=http://localhost:11434/v1 EMBEDDINGS_MODEL=nomic-embed-text
+    EMBEDDINGS_DIMENSION=768."""
+    url = os.environ.get("EMBEDDINGS_URL")
+    if not url:
+        pytest.skip("EMBEDDINGS_URL is not set")
+    model, dimension = os.environ["EMBEDDINGS_MODEL"], int(os.environ["EMBEDDINGS_DIMENSION"])
+    return OpenAICompatEmbedder(
+        url, model, dimension, batch_size=2, api_key=os.environ.get("EMBEDDINGS_API_KEY", "EMPTY")
+    )
+
+
+@pytest.fixture(params=["hash", "openai-compat", pytest.param("openai-compat-server", marks=pytest.mark.integration)])
 def embedder(request: pytest.FixtureRequest) -> Embedder:
-    return HashEmbedder() if request.param == "hash" else make_embedder(text_vectors, batch_size=2)
+    if request.param == "hash":
+        return HashEmbedder()
+    if request.param == "openai-compat":
+        return make_embedder(text_vectors, batch_size=2)
+    return server_embedder()
 
 
 def test_one_vector_per_text_in_order_each_of_the_dimension(embedder: Embedder) -> None:
@@ -55,7 +72,8 @@ def test_one_vector_per_text_in_order_each_of_the_dimension(embedder: Embedder) 
 
     assert len(vectors) == 3
     assert all(len(v) == embedder.dimension for v in vectors)
-    assert vectors == [embedder.embed([t])[0] for t in texts]  # batching does not change a text's vector
+    # batching does not change a text's vector (up to a real model's float noise)
+    assert all(v == pytest.approx(embedder.embed([t])[0], abs=1e-3) for v, t in zip(vectors, texts, strict=True))
 
 
 def test_no_texts_give_no_vectors(embedder: Embedder) -> None:

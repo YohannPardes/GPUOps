@@ -24,10 +24,11 @@ class KnowledgeBase:
         elements = self.converter.convert(data, media_type)  # a bad file raises here, before the store is touched
         chunks = self.chunker.chunk_elements(Document(metadata, tuple(elements)))
         vectors = self.embedder.embed([chunk.text for chunk in chunks]) if chunks else []
-        # the old version goes only once the new one is ready; an emptied document is just deleted
-        self.store.delete(metadata.doc_id)
+        # write the new version first, then drop the old chunks it does not reuse:
+        # if the write fails, the previous version is still there
         if chunks:
             self.store.upsert(chunks, vectors)
+        self.store.delete(metadata.doc_id, keep={chunk.id for chunk in chunks})
         return len(chunks)
 
     def delete(self, doc_id: str) -> None:

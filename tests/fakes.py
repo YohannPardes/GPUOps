@@ -278,6 +278,8 @@ class HashEmbedder(Embedder):
     dimension = 64
 
     def embed(self, texts: list[str]) -> list[list[float]]:
+        if any(not text.strip() for text in texts):
+            raise ValueError("cannot embed empty or whitespace-only text")
         vectors = []
         for text in texts:
             v = [0.0] * self.dimension
