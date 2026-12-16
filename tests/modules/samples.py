@@ -23,5 +23,5 @@ def batch(node_id: str, at: datetime, gpu_index: int = 0, **o: Any) -> Telemetry
                 throttle_reasons=o.get("throttle", []),
             )
         ],
-        system=SystemSample(cpu_pct=o.get("cpu", 20.0), ram_used_mb=16000.0, ram_total_mb=65536.0),
+        system=SystemSample(cpu_pct=o.get("cpu", 20.0), ram_used_mb=o.get("ram_mb", 16000.0), ram_total_mb=65536.0),
     )

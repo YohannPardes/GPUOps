@@ -1,5 +1,6 @@
 """Storage interfaces, one per kind of record. The SQLite implementations are in storage/sqlite.py.
-save and upsert replace a record with the same id."""
+save and upsert replace a record with the same id. Lists come in no particular order unless a docstring says so.
+Times are compared as instants: a record saved at 12:00+02:00 is found by since=10:00 UTC."""
 
 from abc import ABC, abstractmethod
 from datetime import datetime
@@ -36,7 +37,7 @@ class MetricsStore(ABC):
 
     @abstractmethod
     def prune(self, before: datetime) -> int:
-        """Delete samples older than `before`. Returns how many were deleted."""
+        """Delete telemetry collected before `before`, history included. Returns how many batches were deleted."""
 
 
 class NodeStore(ABC):
@@ -70,7 +71,7 @@ class IncidentStore(ABC):
 
     @abstractmethod
     def list(self, since: datetime | None = None) -> list[IncidentReport]:
-        """Newest first, by created_at."""
+        """Newest first, by created_at. Reports without created_at come last, and are left out when since is given."""
 
 
 class RuleStore(ABC):
@@ -78,7 +79,8 @@ class RuleStore(ABC):
     def save(self, rule: MonitoringRule) -> None: ...
 
     @abstractmethod
-    def delete(self, rule_id: str) -> None: ...
+    def delete(self, rule_id: str) -> None:
+        """Does nothing for an unknown id."""
 
     @abstractmethod
     def list(self) -> list[MonitoringRule]: ...
@@ -92,7 +94,8 @@ class ActionStore(ABC):
     def get(self, proposal_id: str) -> ActionProposal | None: ...
 
     @abstractmethod
-    def find_by_key(self, idempotency_key: str) -> ActionProposal | None: ...
+    def find_by_key(self, idempotency_key: str) -> ActionProposal | None:
+        """The proposal filed under this key. The ActionService files at most one proposal per key."""
 
     @abstractmethod
     def list(self, statuses: list[ApprovalStatus] | None = None) -> list[ActionProposal]: ...

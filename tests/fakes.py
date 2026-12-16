@@ -19,6 +19,7 @@ from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.actions import ActionProposal, ApprovalStatus
 from gpuops.domain.decisions import Decision, Question
 from gpuops.domain.fleet import CloudOffer, GpuRequirement, Node
+from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import Job, JobHandle, JobStatus, RunState
 from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
@@ -30,7 +31,7 @@ from gpuops.node_agent.control_plane import ControlPlane
 from gpuops.node_agent.executors.base import JobExecutor
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.notify.base import NotificationFailed, Notifier
-from gpuops.storage.base import ActionStore, JobStore, MetricsStore, NodeStore, RuleStore
+from gpuops.storage.base import ActionStore, IncidentStore, JobStore, MetricsStore, NodeStore, RuleStore
 from gpuops.telegram.transport import Button, ChatTransport, Incoming, TransportFailed
 from gpuops_job import JobState
 
@@ -76,8 +77,6 @@ class InMemoryRuleStore(RuleStore):
 
 
 class InMemoryMetricsStore(MetricsStore):
-    """Raw batches only; the bucketed history isn't needed by the modules that use this fake."""
-
     def __init__(self) -> None:
         self._batches: list[TelemetryBatch] = []
 
@@ -319,6 +318,17 @@ class InMemoryActionStore(ActionStore):
 
     def list(self, statuses: list[ApprovalStatus] | None = None) -> list[ActionProposal]:
         return [p for p in self._items.values() if statuses is None or p.status in statuses]
+
+
+class InMemoryIncidentStore(IncidentStore):
+    def save(self, report: IncidentReport) -> None:
+        raise NotImplementedError
+
+    def get(self, incident_id: str) -> IncidentReport | None:
+        raise NotImplementedError
+
+    def list(self, since: datetime | None = None) -> list[IncidentReport]:
+        raise NotImplementedError
 
 
 class InMemoryNodeStore(NodeStore):
