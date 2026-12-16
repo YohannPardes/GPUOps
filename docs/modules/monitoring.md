@@ -1,7 +1,8 @@
 # Monitoring: rules and alerts
 
 Watches the fleet's telemetry with rules and alerts the administrator when one fires. Once a rule exists it runs
-with no LLM: the LLM is only used once, to turn a plain-language request into a rule.
+with no LLM: the LLM is only used once, when the agent (`Agent.draft_rule`, see the agent doc) turns a
+plain-language request into a rule.
 
 Code: `gpuops/monitoring/` (rules, engine, monitor), `gpuops/notify/` (channels), and the models in
 `gpuops/domain/monitoring.py` and `gpuops/domain/notifications.py`.
@@ -11,7 +12,6 @@ Code: `gpuops/monitoring/` (rules, engine, monitor), `gpuops/notify/` (channels)
 | Piece | File | Job |
 |---|---|---|
 | `Condition`, `RuleDraft`, `MonitoringRule`, `Anomaly` | `domain/monitoring.py` | The rule and what it raises |
-| `RuleDrafter` | `monitoring/drafter.py` | Plain language to a `RuleDraft`: one structured LLM call |
 | `RuleBook` | `monitoring/rule_book.py` | Built-in rules plus the user's rules, which live in a `RuleStore` |
 | `RuleEngine` | `monitoring/rule_engine.py` | Pure evaluation of rules on telemetry: no I/O, no LLM |
 | `Monitor` | `monitoring/monitor.py` | One pass: reads telemetry, runs the engine, sends alerts |
@@ -42,15 +42,12 @@ more than `defaults.heartbeat_timeout_s` raises a critical alert. Built-in rules
 
 ## Public interface and contracts
 
-**`RuleBook(store, drafter, builtin, nodes)`**
+**`RuleBook(store, builtin, nodes)`**
 - `list()`: built-in rules first, then the user's.
-- `add_from_text(text)`: drafts the rule, gives it a fresh 12-character id, and saves it with
-  `created_by="user"`. It raises `InvalidRuleDraft` and saves nothing when the draft doesn't validate, or when it
-  names a node or GPU that isn't in the `NodeStore`.
+- `add(draft)`: gives a `RuleDraft` (from the agent, or a `create_monitoring_rule` action) a fresh 12-character
+  id and saves it with `created_by="user"`. It raises `RuleOutOfFleet` and saves nothing when the draft names a
+  node or GPU that isn't in the `NodeStore`.
 - `delete(rule_id)`: raises `BuiltinRuleProtected` for a built-in rule and `UnknownRule` for an unknown id.
-
-**`RuleDrafter(llm).draft(text)`** makes one structured-output call and returns a `RuleDraft`. It raises
-`InvalidRuleDraft` when the answer doesn't validate.
 
 **`RuleEngine(max_gap_s).evaluate(rules, telemetry, busy_gpus, now)`** returns the anomalies that start now.
 - `telemetry` maps each node to its recent batches, oldest first. An empty list means the node has never been
@@ -77,6 +74,10 @@ more than `defaults.heartbeat_timeout_s` raises a critical alert. Built-in rules
   held, with the observed values.
 - It returns every anomaly, so the caller can investigate the ones from `investigate` rules.
 - A `NotificationFailed` is logged and doesn't stop the other alerts.
+- The tick calls it with the GPUs that run a job, and hands anomalies of `investigate` rules to the incident
+  desk.
+- `FleetState` stores each batch with the control plane's arrival time as `collected_at`, so windows and
+  heartbeats don't depend on the node's clock.
 
 **`Notifier.notify(notification)`** delivers the notification, or raises `NotificationFailed`.
 
@@ -95,37 +96,30 @@ with no channels.
 - `fleet.yaml`: `defaults.heartbeat_timeout_s` sets the built-in heartbeat rule, and is the value to pass as
   `max_gap_s`.
 - User rules are stored through `RuleStore` (`gpuops/storage/`).
-- ntfy: the topic URL and optional token are constructor arguments. `build_system` doesn't wire them yet, so
-  there is no setting for them. The integration test reads `NTFY_TOPIC_URL` and `NTFY_TOKEN`.
-- API (declared in `gpuops/api/routes/rules.py`, not implemented yet): `GET /api/rules`,
-  `POST /api/rules/from-text` (201, or 422 for an invalid draft), and `DELETE /api/rules/{id}` (204, 404
-  unknown, 409 built-in).
+- ntfy: the topic URL and optional token are constructor arguments. `build_system` takes one notifier in its
+  `Dependencies` and doesn't build ntfy or the router itself, so there is no setting for them yet. The
+  integration test reads `NTFY_TOPIC_URL` and `NTFY_TOKEN`.
+- API (`gpuops/api/routes/rules.py`): `GET /api/rules`, `POST /api/rules/from-text` (201; 422 when the draft
+  doesn't validate or names a node or GPU outside the fleet; 503 when the agent is unavailable), and
+  `DELETE /api/rules/{id}` (204, 404 unknown, 409 built-in).
 
 ## How to test
 
 ```
 uv run pytest tests/modules/test_rule_engine.py tests/modules/test_rule_book.py \
-  tests/modules/test_rule_drafter.py tests/modules/test_monitor.py tests/modules/test_notify.py
+  tests/modules/test_monitor.py tests/modules/test_notify.py
 NTFY_TOPIC_URL=https://ntfy.sh/<your-topic> uv run pytest -m integration tests/modules/test_notify.py
 ```
 
-- The module tests use `FakeLlm`, `FakeClock`, `InMemoryMetricsStore`, `InMemoryNodeStore`,
+- The module tests use `FakeClock`, `InMemoryMetricsStore`, `InMemoryNodeStore`,
   `InMemoryRuleStore`, `RecordingNotifier` and `FailingNotifier` from `tests/fakes.py`, plus the samples in
   `tests/modules/samples.py`.
 - `test_notify.py` runs one `Notifier` contract over the router and ntfy, and ntfy talks to an in-process
   `httpx.MockTransport`.
-- System tests: `tests/e2e/test_rules.py` and `tests/e2e/test_monitoring.py`. They stay red until
-  `build_system` is built.
+- System tests: `tests/e2e/test_rules.py` and `tests/e2e/test_monitoring.py`.
 
 ## Known limits
 
-- Not wired yet: `build_system` and the rule routes raise `NotImplementedError`, so nothing calls
-  `Monitor.check` yet.
-- Two classes draft rules: `RuleDrafter` and `Agent.draft_rule`. The architecture thread is merging them.
-- `RuleDrafter` only turns a `ValueError` into `InvalidRuleDraft`, so a model refusal or an empty answer escapes
-  as another error.
-- Windows and heartbeats use the node's `collected_at`, so a node whose clock drifts can look silent or alive
-  when it isn't.
 - The engine's alert state is in memory, so after a restart a condition that still holds alerts once more.
 - A GPU missing from a node's latest batch is no longer checked, and no rule notices that it's gone.
 - Notifications are sent one at a time on the caller's thread, with no retry and no grouping, so a slow channel
