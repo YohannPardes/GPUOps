@@ -1,3 +1,5 @@
+"""Cuts a converted document into chunks that each read, and embed, on their own."""
+
 import logging
 import uuid
 from collections import Counter

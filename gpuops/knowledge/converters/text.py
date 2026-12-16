@@ -1,3 +1,5 @@
+"""Plain text, without Docling."""
+
 import re
 
 from gpuops.knowledge.converters.base import ConversionError, DocumentConverter, UnsupportedMediaType

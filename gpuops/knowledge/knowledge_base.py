@@ -9,6 +9,8 @@ from gpuops.knowledge.vector_store import VectorStore
 
 
 class KnowledgeBase:
+    """Ties the pipeline together: converter, chunker, embedder and vector store, each swappable."""
+
     def __init__(
         self, converter: DocumentConverter, chunker: Chunker, embedder: Embedder, store: VectorStore, top_k: int
     ) -> None:
