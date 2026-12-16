@@ -18,7 +18,8 @@ GPU_FIELDS = [
     *(f"clocks_event_reasons.{reason}" for reason in THROTTLE_REASONS),
 ]  # fmt: skip
 CSV = "--format=csv,noheader,nounits"
-# Three sections split by "---": one line per GPU, one per GPU process, then "ram_used,ram_total" (MB) and cpu %.
+# Three sections split by "---": one line per GPU, one per GPU process, then "ram_used,ram_total" (MB) and the
+# cpu line of /proc/stat. CPU % comes from the difference between two polls, so nothing waits on the node.
 COMMAND = " ; ".join(
     [
         f"nvidia-smi --query-gpu={','.join(GPU_FIELDS)} {CSV}",
@@ -26,7 +27,7 @@ COMMAND = " ; ".join(
         f"nvidia-smi --query-compute-apps=pid,process_name,gpu_uuid,used_memory {CSV}",
         "echo ---",
         "free -m | awk '/^Mem:/ {print $3\", \"$2}'",
-        "vmstat 1 2 | tail -1 | awk '{print 100 - $15}'",  # second line: CPU busy over the last second
+        "head -1 /proc/stat",
     ]
 )
 
@@ -59,6 +60,7 @@ class SshSource(TelemetrySource):
         self._node_id = node_id
         self._clock = clock
         self._run_remote = run_remote
+        self._last_cpu: tuple[int, int] | None = None  # (busy, total) jiffies at the previous poll
 
     def sample(self) -> TelemetryBatch | None:
         """Never None: a live machine has no end. Raises TelemetryUnavailable when the node can't be reached or
@@ -67,7 +69,8 @@ class SshSource(TelemetrySource):
         try:
             gpu_section, process_section, host_section = output.split("---")
             gpus = [_gpu(row) for row in _rows(gpu_section)]
-            [ram_used, ram_total], [cpu] = _rows(host_section)
+            [ram_used, ram_total], [cpu_line] = _rows(host_section)
+            cpu = self._cpu_pct(cpu_line)
         except ValueError as e:  # nvidia-smi printed an error instead of its CSV
             raise TelemetryUnavailable(f"{self._node_id}: unexpected output: {output.strip()[:300]}") from e
         index_of = {gpu.uuid: gpu.index for gpu in gpus}
@@ -76,10 +79,18 @@ class SshSource(TelemetrySource):
             for pid, name, uuid, mem in map(_process_row, process_section.strip().splitlines())
             if uuid in index_of  # a GPU missing from the first query (e.g. lost mid-tick)
         ]
-        system = SystemSample(cpu_pct=float(cpu), ram_used_mb=float(ram_used), ram_total_mb=float(ram_total))
+        system = SystemSample(cpu_pct=cpu, ram_used_mb=float(ram_used), ram_total_mb=float(ram_total))
         return TelemetryBatch(
             node_id=self._node_id, collected_at=self._clock(), gpus=gpus, system=system, processes=processes
         )
+
+    def _cpu_pct(self, line: str) -> float:
+        """Busy share of the jiffies since the previous poll (since boot on the first one, or after a reboot)."""
+        jiffies = [int(n) for n in line.split()[1:9]]  # user nice system idle iowait irq softirq steal
+        total, idle = sum(jiffies), jiffies[3] + jiffies[4]
+        last_busy, last_total = self._last_cpu if self._last_cpu and self._last_cpu[1] <= total else (0, 0)
+        self._last_cpu = (total - idle, total)
+        return 100 * (total - idle - last_busy) / max(total - last_total, 1)
 
     def close(self) -> None:
         pass  # each sample opens and closes its own connection

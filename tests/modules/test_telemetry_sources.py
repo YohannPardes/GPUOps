@@ -20,7 +20,8 @@ from tests.modules.samples import batch
 
 T0 = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
 
-# What the node prints for SshSource's remote command: GPUs, their processes, then RAM (used,total MB) and CPU %.
+# What the node prints for SshSource's remote command: GPUs, their processes, then RAM (used,total MB) and the
+# cpu line of /proc/stat (here 125 busy jiffies of 1000 since boot: 12.5 %).
 # The second GPU is a data-center card: no fan, power not reported, and thermally throttled.
 NVIDIA_SMI = """\
 0, GPU-aaa, 87, 40, 24576, 32607, 59, 412.35, 2700, 14001, 45, 580.97, Not Active, Not Active, Not Active
@@ -30,7 +31,7 @@ NVIDIA_SMI = """\
 77, /usr/bin/Xorg, GPU-bbb, [N/A]
 ---
 16000, 65536
-12.5
+cpu  100 0 25 875 0 0 0 0 0 0
 """
 
 
@@ -178,6 +179,30 @@ def test_ssh_stamps_each_tick_with_the_clock() -> None:
     tick = source.sample()
     assert tick is not None
     assert tick.collected_at == T0 + timedelta(seconds=2)
+
+
+def test_ssh_measures_cpu_between_two_samples_without_waiting_on_the_node() -> None:
+    later = NVIDIA_SMI.replace("cpu  100 0 25 875", "cpu  140 0 35 1025")  # 50 busy of 200 since the last poll
+    outputs = iter([NVIDIA_SMI, later])
+    source = SshSource("lab", FakeClock(T0), run_remote=lambda command: next(outputs))
+    source.sample()
+
+    tick = source.sample()
+
+    assert tick is not None
+    assert tick.system.cpu_pct == 25
+
+
+def test_ssh_cpu_survives_a_reboot_of_the_node() -> None:
+    rebooted = NVIDIA_SMI.replace("cpu  100 0 25 875", "cpu  10 0 0 30")  # counters restart near zero
+    outputs = iter([NVIDIA_SMI, rebooted])
+    source = SshSource("lab", FakeClock(T0), run_remote=lambda command: next(outputs))
+    source.sample()
+
+    tick = source.sample()
+
+    assert tick is not None
+    assert tick.system.cpu_pct == 25  # since the reboot
 
 
 def test_ssh_raises_when_the_node_cannot_be_reached() -> None:
