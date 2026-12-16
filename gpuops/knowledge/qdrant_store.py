@@ -1,3 +1,5 @@
+"""The vector store on Qdrant."""
+
 import uuid
 import warnings
 from collections.abc import Collection

@@ -13,6 +13,8 @@ TableRows = tuple[tuple[str, ...], ...]
 
 @dataclass(frozen=True)
 class Element:
+    """One block of a document, as a converter read it."""
+
     kind: ElementKind
     text: str
     page: int | None = None
@@ -23,6 +25,8 @@ class Element:
 
 @dataclass(frozen=True)
 class Document:
+    """A file's elements in reading order, with the metadata every chunk of it carries."""
+
     metadata: DocMetadata
     elements: tuple[Element, ...]
 

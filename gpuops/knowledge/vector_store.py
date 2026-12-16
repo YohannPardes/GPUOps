@@ -1,3 +1,5 @@
+"""The vector store port, its in-memory implementation, and the search checks every store shares."""
+
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Collection
@@ -6,6 +8,9 @@ from gpuops.domain.knowledge import Chunk, DocMetadata, Hit
 
 
 class VectorStore(ABC):
+    """Chunks with their vectors, searched by cosine similarity.
+    Implementations: InMemoryVectorStore, QdrantVectorStore."""
+
     @abstractmethod
     def upsert(self, chunks: list[Chunk], vectors: list[list[float]]) -> None:
         """Insert or replace chunks by id; vectors[i] belongs to chunks[i]."""

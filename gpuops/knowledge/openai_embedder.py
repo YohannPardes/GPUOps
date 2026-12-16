@@ -1,3 +1,5 @@
+"""Embeddings over HTTP from any OpenAI-compatible /embeddings endpoint."""
+
 import time
 from collections.abc import Callable
 
