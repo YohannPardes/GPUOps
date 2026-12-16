@@ -32,6 +32,7 @@ class FakeTelegram:
         self.messages: list[dict[str, Any]] = []
         self.answered: list[str] = []
         self.refusing: dict[str, int] = {}  # method -> the HTTP status it answers instead
+        self.throttling: list[int] = []  # retry_after of each 429 the next calls get, one per call
         self._updates: list[dict[str, Any]] = []
         self._ids = itertools.count(1)
 
@@ -45,6 +46,9 @@ class FakeTelegram:
     def handle(self, request: httpx.Request) -> httpx.Response:
         method = request.url.path.rsplit("/", 1)[-1]
         body = json.loads(request.content) if request.content else dict(request.url.params)
+        if self.throttling:
+            retry_after = self.throttling.pop(0)
+            return httpx.Response(429, json={"ok": False, "parameters": {"retry_after": retry_after}})
         if method in self.refusing:
             return httpx.Response(self.refusing[method], json={"ok": False})
         if method == "sendMessage":
@@ -65,10 +69,11 @@ class FakeTelegram:
 Chat = tuple[ChatTransport, User, Callable[[], list[str]]]  # the last one lists the texts that reached the chat
 
 
-def fake_bot_api() -> tuple[TelegramBotApi, FakeTelegram]:
-    telegram = FakeTelegram()
+def fake_bot_api(slept: list[float] | None = None) -> tuple[TelegramBotApi, FakeTelegram]:
+    """`slept` collects the waits the transport asks for, instead of sleeping."""
+    telegram, waits = FakeTelegram(), slept if slept is not None else []
     http = httpx.Client(transport=httpx.MockTransport(telegram.handle))
-    return TelegramBotApi("123:token", http, poll_timeout_s=0), telegram
+    return TelegramBotApi("123:token", http, poll_timeout_s=0, sleep=waits.append), telegram
 
 
 def bot_api() -> Chat:
@@ -175,6 +180,27 @@ def test_a_press_too_old_to_answer_still_arrives_with_everything_before_it() -> 
     telegram.refusing["answerCallbackQuery"] = 400  # Telegram's answer once a press is about 15 minutes old
 
     assert transport.receive() == [Incoming(chat_id=CHAT, text="hello"), Incoming(chat_id=CHAT, data="a")]
+
+
+def test_a_short_rate_limit_is_waited_out_and_the_message_still_goes() -> None:
+    slept: list[float] = []
+    transport, telegram = fake_bot_api(slept)
+    telegram.throttling = [2]
+
+    transport.send(CHAT, "hello")
+
+    assert slept == [2]
+    assert [m["text"] for m in telegram.messages] == ["hello"]
+
+
+def test_a_long_rate_limit_is_a_transport_failure_without_waiting() -> None:
+    slept: list[float] = []
+    transport, telegram = fake_bot_api(slept)
+    telegram.throttling = [600]
+
+    with pytest.raises(TransportFailed):
+        transport.send(CHAT, "hello")
+    assert slept == []
 
 
 @pytest.mark.integration

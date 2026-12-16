@@ -1,5 +1,7 @@
 """The real chat transport: Telegram's Bot API over HTTPS, with long polling."""
 
+import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -10,17 +12,37 @@ LIMIT = 4096  # the most characters one message may hold (Telegram counts UTF-16
 
 
 class TelegramBotApi(ChatTransport):
-    def __init__(self, token: str, http: httpx.Client | None = None, poll_timeout_s: int = 30) -> None:
+    def __init__(
+        self,
+        token: str,
+        http: httpx.Client | None = None,
+        poll_timeout_s: int = 30,
+        max_wait_s: float = 5.0,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        """When Telegram rate-limits a call (HTTP 429), it is retried once after the wait Telegram asks for, if
+        that wait is at most `max_wait_s`; a longer one fails at once, so the caller isn't held up."""
         self._url = f"https://api.telegram.org/bot{token}/"
         self._http = http or httpx.Client(timeout=poll_timeout_s + 10)
         self._poll_timeout_s = poll_timeout_s
+        self._max_wait_s = max_wait_s
+        self._sleep = sleep
         self._offset = 0  # getUpdates forgets every update below it
 
     def _call(self, method: str, **params: Any) -> Any:
+        response = self._post(method, params)
+        if response.status_code == 429:
+            wait = response.json().get("parameters", {}).get("retry_after", 1)
+            if wait <= self._max_wait_s:
+                self._sleep(wait)
+                response = self._post(method, params)
+        if response.is_error:
+            raise TransportFailed(f"{method}: Telegram answered {response.status_code}")
+        return response.json()["result"]
+
+    def _post(self, method: str, params: dict[str, Any]) -> httpx.Response:
         try:
-            response = self._http.post(self._url + method, json=params)
-            response.raise_for_status()
-            return response.json()["result"]
+            return self._http.post(self._url + method, json=params)
         except httpx.HTTPError as e:
             raise TransportFailed(f"{method}: {e}") from e
 
