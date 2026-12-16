@@ -457,3 +457,119 @@ class CannedCloud(CloudProvider):
 
     def terminate(self, node_id: str) -> None:
         raise KeyError(node_id)
+
+
+class FakeNvmlError(Exception):
+    pass
+
+
+class FakeNvmlGpu(BaseModel):
+    """One GPU as NVML reports it: bytes, milliwatts, and None for a sensor the card lacks (NVMLError)."""
+
+    uuid: str
+    util: int = 50
+    mem_util: int = 40
+    used_bytes: int = 8 * 1024**3
+    total_bytes: int = 32 * 1024**3
+    temp: int = 60
+    power_mw: int = 300_000
+    sm_clock: int = 2500
+    mem_clock: int = 14000
+    fan: int | None = 40
+    throttle: int = 0  # bitmask of the nvmlClocksEventReason* flags
+    processes: list[tuple[int, str, int | None]] = []  # (pid, name, used bytes or None under WDDM)
+
+
+class FakeNvml:
+    """The parts of the pynvml module that NvmlSource calls, over a list of fake GPUs."""
+
+    NVMLError = FakeNvmlError
+    NVML_TEMPERATURE_GPU = 0
+    NVML_CLOCK_SM = 1
+    NVML_CLOCK_MEM = 2
+    nvmlClocksEventReasonHwSlowdown = 0x8
+    nvmlClocksEventReasonSwThermalSlowdown = 0x20
+    nvmlClocksEventReasonSwPowerCap = 0x4
+
+    def __init__(self, gpus: list[FakeNvmlGpu], cuda: int = 12080, fail_on_handles: bool = False) -> None:
+        self.gpus = gpus
+        self.cuda = cuda
+        self.fail_on_handles = fail_on_handles
+        self.initialised = False
+
+    def nvmlInit(self) -> None:
+        self.initialised = True
+
+    def nvmlShutdown(self) -> None:
+        self.initialised = False
+
+    def nvmlDeviceGetCount(self) -> int:
+        return len(self.gpus)
+
+    def nvmlDeviceGetHandleByIndex(self, index: int) -> FakeNvmlGpu:
+        if self.fail_on_handles:
+            raise FakeNvmlError("GPU is lost")
+        return self.gpus[index]
+
+    def nvmlDeviceGetUUID(self, gpu: FakeNvmlGpu) -> str:
+        return gpu.uuid
+
+    def nvmlDeviceGetUtilizationRates(self, gpu: FakeNvmlGpu) -> Any:
+        return _Obj(gpu=gpu.util, memory=gpu.mem_util)
+
+    def nvmlDeviceGetMemoryInfo(self, gpu: FakeNvmlGpu) -> Any:
+        return _Obj(used=gpu.used_bytes, total=gpu.total_bytes)
+
+    def nvmlDeviceGetTemperature(self, gpu: FakeNvmlGpu, sensor: int) -> int:
+        return gpu.temp
+
+    def nvmlDeviceGetPowerUsage(self, gpu: FakeNvmlGpu) -> int:
+        return gpu.power_mw
+
+    def nvmlDeviceGetClockInfo(self, gpu: FakeNvmlGpu, clock: int) -> int:
+        return gpu.sm_clock if clock == self.NVML_CLOCK_SM else gpu.mem_clock
+
+    def nvmlDeviceGetFanSpeed(self, gpu: FakeNvmlGpu) -> int:
+        if gpu.fan is None:
+            raise FakeNvmlError("Not Supported")
+        return gpu.fan
+
+    def nvmlDeviceGetCurrentClocksEventReasons(self, gpu: FakeNvmlGpu) -> int:
+        return gpu.throttle
+
+    def nvmlDeviceGetComputeRunningProcesses(self, gpu: FakeNvmlGpu) -> list[Any]:
+        return [_Obj(pid=pid, usedGpuMemory=used) for pid, _, used in gpu.processes]
+
+    def nvmlSystemGetProcessName(self, pid: int) -> str:
+        names = {p: name for gpu in self.gpus for p, name, _ in gpu.processes}
+        if pid not in names:
+            raise FakeNvmlError("Not Found")
+        return names[pid]
+
+    def nvmlSystemGetDriverVersion(self) -> str:
+        return "580.97"
+
+    def nvmlSystemGetCudaDriverVersion(self) -> int:
+        return self.cuda
+
+
+class FakePsutil:
+    """psutil's cpu_percent and virtual_memory, with fixed readings."""
+
+    def __init__(self, cpu: float = 12.5, used_bytes: int = 16 * 1024**3, total_bytes: int = 64 * 1024**3) -> None:
+        self.cpu = cpu
+        self.used_bytes = used_bytes
+        self.total_bytes = total_bytes
+
+    def cpu_percent(self) -> float:
+        return self.cpu
+
+    def virtual_memory(self) -> Any:
+        return _Obj(used=self.used_bytes, total=self.total_bytes)
+
+
+class _Obj:
+    """A bag of attributes, like the structs NVML and psutil return."""
+
+    def __init__(self, **fields: Any) -> None:
+        self.__dict__.update(fields)

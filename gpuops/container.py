@@ -85,7 +85,7 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
             return SshSource(node.id, clock, ssh_runner(node.ssh))
         case "replay":
             assert node.replay_file is not None
-            return ReplaySource(Path(node.replay_file))
+            return ReplaySource(Path(node.replay_file), node.id)
 
 
 def llm_from_env(env: Mapping[str, str]) -> LlmProvider:

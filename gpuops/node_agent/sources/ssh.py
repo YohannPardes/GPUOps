@@ -1,12 +1,13 @@
 """Telemetry of a Linux machine reached over SSH: nvidia-smi for the GPUs, free and vmstat for the host."""
 
+import os
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
 
 from gpuops.domain.fleet import SshConfig
 from gpuops.domain.telemetry import GpuProcess, GpuSample, SystemSample, TelemetryBatch
-from gpuops.node_agent.sources.base import TelemetrySource
+from gpuops.node_agent.sources.base import TelemetrySource, TelemetryUnavailable
 
 RunRemote = Callable[[str], str]  # runs a shell command on the node and returns its stdout
 
@@ -30,12 +31,25 @@ COMMAND = " ; ".join(
 )
 
 
+TIMEOUT_S = 10  # a dead node must not hold the agent's loop for long
+# One master connection per node, kept 60 s after the last tick, so each tick skips the SSH handshake.
+REUSE = ["-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/gpuops-%C", "-o", "ControlPersist=60"]
+
+
 def ssh_runner(ssh: SshConfig) -> RunRemote:
-    """Runs commands through the system `ssh` client, with the node's key and no password prompt."""
-    target = ["ssh", "-i", ssh.key_file, "-p", str(ssh.port), "-o", "BatchMode=yes", f"{ssh.user}@{ssh.host}"]
+    """Runs commands through the system `ssh` client, with the node's key and no password prompt.
+    Raises TelemetryUnavailable with ssh's own reason when the node can't be reached in time."""
+    options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", *(REUSE if os.name != "nt" else [])]
+    target = ["ssh", "-i", ssh.key_file, "-p", str(ssh.port), *options, f"{ssh.user}@{ssh.host}"]
 
     def run(command: str) -> str:
-        return subprocess.run([*target, command], capture_output=True, text=True, check=True, timeout=30).stdout
+        try:
+            done = subprocess.run([*target, command], capture_output=True, text=True, timeout=TIMEOUT_S)
+        except subprocess.TimeoutExpired as e:
+            raise TelemetryUnavailable(f"{ssh.host}: no answer in {TIMEOUT_S} s") from e
+        if done.returncode == 255:  # ssh's own failure, not the remote command's
+            raise TelemetryUnavailable(f"{ssh.host}: {done.stderr.strip()}")
+        return done.stdout
 
     return run
 
@@ -47,15 +61,21 @@ class SshSource(TelemetrySource):
         self._run_remote = run_remote
 
     def sample(self) -> TelemetryBatch | None:
-        """Never None: a live machine has no end. Raises when the node can't be reached."""
-        gpu_lines, process_lines, host_lines = (_rows(s) for s in self._run_remote(COMMAND).split("---"))
-        gpus = [_gpu(row) for row in gpu_lines]
+        """Never None: a live machine has no end. Raises TelemetryUnavailable when the node can't be reached or
+        its tools fail."""
+        output = self._run_remote(COMMAND)
+        try:
+            gpu_section, process_section, host_section = output.split("---")
+            gpus = [_gpu(row) for row in _rows(gpu_section)]
+            [ram_used, ram_total], [cpu] = _rows(host_section)
+        except ValueError as e:  # nvidia-smi printed an error instead of its CSV
+            raise TelemetryUnavailable(f"{self._node_id}: unexpected output: {output.strip()[:300]}") from e
         index_of = {gpu.uuid: gpu.index for gpu in gpus}
         processes = [
             GpuProcess(pid=int(pid), name=name, gpu_index=index_of[uuid], used_memory_mb=_number(mem))
-            for pid, name, uuid, mem in process_lines
+            for pid, name, uuid, mem in map(_process_row, process_section.strip().splitlines())
+            if uuid in index_of  # a GPU missing from the first query (e.g. lost mid-tick)
         ]
-        [ram_used, ram_total], [cpu] = host_lines
         system = SystemSample(cpu_pct=float(cpu), ram_used_mb=float(ram_used), ram_total_mb=float(ram_total))
         return TelemetryBatch(
             node_id=self._node_id, collected_at=self._clock(), gpus=gpus, system=system, processes=processes
@@ -67,6 +87,12 @@ class SshSource(TelemetrySource):
 
 def _rows(section: str) -> list[list[str]]:
     return [[cell.strip() for cell in line.split(",")] for line in section.strip().splitlines()]
+
+
+def _process_row(line: str) -> list[str]:
+    """pid, name, gpu_uuid, used_memory. The name may hold commas, so split the other fields off its ends."""
+    pid, rest = line.split(",", 1)
+    return [cell.strip() for cell in [pid, *rest.rsplit(",", 2)]]
 
 
 def _number(cell: str) -> float | None:
