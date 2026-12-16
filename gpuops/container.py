@@ -13,6 +13,7 @@ from fastapi import FastAPI
 
 from gpuops.decisions.base import DecisionModel
 from gpuops.domain.agent import AgentLimits
+from gpuops.domain.decisions import Answerer, DecisionRoutes
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.base import CloudProvider
@@ -31,7 +32,7 @@ class Dependencies:
     embedder: Embedder
     vector_store: VectorStore
     clock: Callable[[], datetime]
-    decisions: DecisionModel  # Jev, or the chat LLM when Jev has no key
+    answerers: dict[Answerer, DecisionModel]  # jev, llm, ollama; chained per need by DecisionRoutes
     cloud_providers: dict[str, CloudProvider] = field(default_factory=dict)
 
 
@@ -48,5 +49,6 @@ def build_system(
     deps: Dependencies,
     limits: AgentLimits | None = None,
     scheduling: SchedulingConfig | None = None,
+    decision_routes: DecisionRoutes | None = None,  # None: the defaults in DecisionRoutes
 ) -> System:
     raise NotImplementedError

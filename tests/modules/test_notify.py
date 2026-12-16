@@ -1,14 +1,61 @@
-"""The notification router: every channel gets what reaches its lowest severity, e.g. Telegram from "info"
-and ntfy (phone alerts) from "critical"."""
+"""Notification channels. Every Notifier passes the same contract; then the router's and ntfy's own promises.
+The router sends each channel what reaches its lowest severity, e.g. Telegram from "info", ntfy from "critical"."""
+
+import os
+from collections.abc import Callable, Iterator
+
+import httpx
+import pytest
 
 from gpuops.domain.monitoring import Severity
 from gpuops.domain.notifications import Notification
+from gpuops.notify.base import NotificationFailed, Notifier
+from gpuops.notify.ntfy import NtfyNotifier
 from gpuops.notify.router import NotificationRouter
-from tests.fakes import RecordingNotifier
+from tests.fakes import FailingNotifier, RecordingNotifier
+
+Delivered = Callable[[], list[str]]  # the texts that reached the far end
 
 
-def note(severity: Severity) -> Notification:
-    return Notification(severity=severity, title=severity, text="something happened")
+def note(severity: Severity, title: str = "GPU hot") -> Notification:
+    return Notification(severity=severity, title=title, text="something happened")
+
+
+def fake_ntfy(status: int = 200) -> tuple[NtfyNotifier, list[httpx.Request]]:
+    """An ntfy server on an in-process transport; returns the notifier and the requests it received."""
+    received: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        received.append(request)
+        return httpx.Response(status)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    return NtfyNotifier("https://ntfy.example/gpuops", client=client), received
+
+
+@pytest.fixture(params=["router", "ntfy"])
+def channel(request: pytest.FixtureRequest) -> Iterator[tuple[Notifier, Delivered]]:
+    if request.param == "router":
+        recording = RecordingNotifier()
+        yield NotificationRouter([(recording, "info")]), lambda: [f"{n.title} {n.text}" for n in recording.sent]
+    else:
+        ntfy, received = fake_ntfy()
+        yield ntfy, lambda: [f"{r.headers.get('Title', '')} {r.content.decode()}" for r in received]
+
+
+# --- the Notifier contract ---
+
+
+def test_a_notification_is_delivered_with_its_title_and_text(channel: tuple[Notifier, Delivered]) -> None:
+    notifier, delivered = channel
+
+    notifier.notify(note("critical", title="Node ws silent"))
+
+    [text] = delivered()
+    assert "Node ws silent" in text and "something happened" in text
+
+
+# --- the router ---
 
 
 def test_each_channel_gets_what_reaches_its_lowest_severity() -> None:
@@ -33,3 +80,38 @@ def test_a_notification_goes_out_unchanged() -> None:
 
 def test_no_channels_is_allowed() -> None:
     NotificationRouter([]).notify(note("critical"))
+
+
+def test_a_channel_that_is_down_does_not_stop_the_others_but_is_reported() -> None:
+    phone = RecordingNotifier()
+    router = NotificationRouter([(FailingNotifier(), "info"), (phone, "critical")])
+
+    with pytest.raises(NotificationFailed):
+        router.notify(note("critical"))
+
+    assert len(phone.sent) == 1
+
+
+# --- ntfy ---
+
+
+def test_ntfy_rings_louder_for_higher_severity() -> None:
+    ntfy, received = fake_ntfy()
+    for severity in ("info", "warning", "critical"):
+        ntfy.notify(note(severity))
+
+    priorities = [int(r.headers["Priority"]) for r in received]
+    assert priorities == sorted(priorities) and len(set(priorities)) == 3
+
+
+def test_ntfy_refusing_the_message_is_a_failed_notification() -> None:
+    ntfy, _ = fake_ntfy(status=500)
+    with pytest.raises(NotificationFailed):
+        ntfy.notify(note("critical"))
+
+
+@pytest.mark.integration
+def test_ntfy_for_real() -> None:
+    """Set NTFY_TOPIC_URL (e.g. https://ntfy.sh/<your-topic>) and watch your phone."""
+    url = os.environ.get("NTFY_TOPIC_URL") or pytest.skip("NTFY_TOPIC_URL not set")
+    NtfyNotifier(url, os.environ.get("NTFY_TOKEN")).notify(note("info", title="GPUOps integration test"))
