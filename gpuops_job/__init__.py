@@ -41,8 +41,11 @@ def checkpoint(save_and_stop: Callable[[], None], progress: float | None = None)
     if state_file:
         state = {"progress": progress, "checkpoint_at": datetime.now(UTC).isoformat()}
         tmp = Path(state_file + ".tmp")
-        tmp.write_text(json.dumps(state))
-        tmp.replace(state_file)  # atomic, so the node agent never reads half a file
+        try:
+            tmp.write_text(json.dumps(state))
+            tmp.replace(state_file)  # atomic, so the node agent never reads half a file
+        except OSError:
+            pass  # e.g. Windows refuses while the node agent reads it: the next checkpoint records it
     if stop_file and Path(stop_file).exists():
         save_and_stop()
         sys.exit(CHECKPOINTED_EXIT_CODE)
@@ -57,9 +60,11 @@ def resume_dir() -> Path:
 
 
 def read_state(path: Path) -> JobState:
-    """For the node agent: the job's state file, or an empty JobState if it doesn't exist yet."""
-    if not path.exists():
+    """For the node agent: the job's state file, or an empty JobState if it doesn't exist yet or can't be read
+    right now (Windows can refuse while the job replaces it)."""
+    try:
+        state = json.loads(path.read_text())
+        at = state.get("checkpoint_at")
+        return JobState(state.get("progress"), datetime.fromisoformat(at) if at else None)
+    except (OSError, ValueError):
         return JobState()
-    state = json.loads(path.read_text())
-    at = state.get("checkpoint_at")
-    return JobState(state.get("progress"), datetime.fromisoformat(at) if at else None)

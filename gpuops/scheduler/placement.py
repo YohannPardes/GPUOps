@@ -18,8 +18,9 @@ class PlacementPolicy(ABC):
 
 
 class BestFitPlacement(PlacementPolicy):
-    """Free VRAM of a GPU = total - reserve - max(measured, committed). Among the GPUs where the job fits,
-    it takes the one that leaves the least free VRAM, so big GPUs stay available for big jobs."""
+    """Free VRAM of a GPU = total - reserve - max(measured, committed). Among the GPUs where the job fits, it takes
+    the cheapest (local GPUs cost nothing), then the one that leaves the least free VRAM, so big GPUs stay
+    available for big jobs. Cloud GPUs are only for jobs that allow cloud."""
 
     def __init__(self, scheduling: SchedulingConfig) -> None:
         self._scheduling = scheduling
@@ -28,12 +29,17 @@ class BestFitPlacement(PlacementPolicy):
         self, job: Job, gpus: list[GpuState], running: list[Job], vram_reserve_gb: float, now: datetime
     ) -> Placement:
         spec = job.spec
-        gpus = [g for g in gpus if spec.max_cost_per_hour is None or g.cost_per_hour <= spec.max_cost_per_hour]
+        gpus = [
+            g
+            for g in gpus
+            if (spec.allow_cloud or g.node_kind != "cloud")
+            and (spec.max_cost_per_hour is None or g.cost_per_hour <= spec.max_cost_per_hour)
+        ]
         if not any(
             sum(g.vram_total_gb - vram_reserve_gb >= spec.estimated_vram_gb for g in node) >= spec.gpus
             for node in _by_node(gpus)
         ):
-            return Placement(decision="reject", reason="no GPU within the cost cap can ever hold it")
+            return Placement(decision="reject", reason="no GPU it may use within its cost cap can ever hold it")
 
         # Least important first, then biggest, so as few jobs as possible are stopped.
         stoppable = sorted(
@@ -41,21 +47,22 @@ class BestFitPlacement(PlacementPolicy):
             key=lambda r: (r.spec.importance, -r.spec.estimated_vram_gb),
         )
         # On each node, the GPUs needing the fewest stops, then leaving the least free VRAM (best fit).
-        # Across nodes, the same order on the totals. Running without stopping anything always wins.
-        best: tuple[int, float, list[GpuState], list[str]] | None = None
+        # Across nodes: fewest stops, then cheapest, then best fit. Running without stopping anything always wins.
+        best: tuple[int, float, float, list[GpuState], list[str]] | None = None
         for node in _by_node(gpus):
             rooms = [r for g in node if (r := self._room(job, g, stoppable, vram_reserve_gb))]
             if len(rooms) < spec.gpus:
                 continue
             picked = sorted(rooms, key=lambda r: (len(r[0]), r[1]))[: spec.gpus]
             stops = [v.id for v in stoppable if any(v.id in r[0] for r in picked)]
-            option = (len(stops), sum(r[1] for r in picked), [r[2] for r in picked], stops)
-            if best is None or option[:2] < best[:2]:
+            cost = sum(r[2].cost_per_hour for r in picked)
+            option = (len(stops), cost, sum(r[1] for r in picked), [r[2] for r in picked], stops)
+            if best is None or option[:3] < best[:3]:
                 best = option
 
         if best is None:
             return Placement(decision="queue", reason="not enough free VRAM now; it fits once other jobs finish")
-        _, _, chosen, stops = best
+        *_, chosen, stops = best
         where = dict(node_id=chosen[0].node_id, gpu_indices=[g.gpu_index for g in chosen])
         if not stops:
             return Placement(decision="run", reason="fits with the least VRAM left over", **where)
@@ -80,9 +87,10 @@ class BestFitPlacement(PlacementPolicy):
         return (stops, free - spec.estimated_vram_gb, gpu) if free >= spec.estimated_vram_gb else None
 
     def _may_stop(self, victim: Job, importance: int, now: datetime) -> bool:
-        """Whether a job of this importance may ask the running victim to stop at its next checkpoint."""
+        """Whether a job of this importance may ask the running victim to stop at its next checkpoint.
+        `running` only holds running jobs, so a job already stopping is never asked twice."""
         v = victim.spec.importance
-        if victim.status != "running" or not victim.spec.checkpointable or v >= importance:
+        if not victim.spec.checkpointable or v >= importance:
             return False
         if importance == MAX_IMPORTANCE or v == MIN_IMPORTANCE:
             return True

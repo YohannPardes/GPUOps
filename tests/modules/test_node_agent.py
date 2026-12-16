@@ -102,3 +102,51 @@ def test_a_resumed_job_can_be_stopped_again(rig: Rig) -> None:
 
     assert [j for j, _ in rig.executor.started] == ["j1", "j1"]
     assert rig.executor.stop_requests == ["j1", "j1"]
+
+
+def test_a_job_that_ends_while_the_agent_checks_on_it_is_still_reported_once(rig: Rig) -> None:
+    rig.order(start=("j1",))
+    rig.agent.step()
+    rig.order()
+    rig.executor.finish_while_looked_at("j1", "succeeded")
+    for _ in range(3):
+        rig.agent.step()
+    assert rig.statuses("j1").count("succeeded") == 1
+
+
+def test_a_job_that_cannot_start_is_reported_failed_and_the_others_still_start(rig: Rig) -> None:
+    rig.executor.missing_programs = {"python"}
+    rig.control.next_orders = NodeOrders(
+        start=[
+            Assignment(job_id="bad", command=["python", "t.py"], gpu_indices=[0]),
+            Assignment(job_id="ok", command=["bash", "t.sh"], gpu_indices=[1]),
+        ]
+    )
+    rig.agent.step()
+    rig.control.next_orders = NodeOrders(start=[Assignment(job_id="ok", command=["bash", "t.sh"], gpu_indices=[1])])
+    rig.agent.step()
+
+    [failed] = [r for _, j, r in rig.control.reports if j == "bad"]
+    assert failed.status == "failed" and any("python" in line for line in failed.log_tail)
+    assert rig.executor.started == [("ok", [1])]
+
+
+def test_a_job_the_control_plane_no_longer_places_is_killed_and_forgotten(rig: Rig) -> None:
+    rig.order(start=("gone", "kept"))
+    rig.agent.step()
+    rig.control.not_placed = {"gone"}
+    rig.order()
+    rig.agent.step()
+    rig.agent.step()
+
+    assert rig.executor.killed == ["gone"]
+    assert rig.statuses("kept") == ["running"] * 3
+
+
+def test_a_failed_telemetry_push_does_not_stop_job_reports_or_orders(rig: Rig) -> None:
+    rig.control.telemetry_down = True
+    rig.order(start=("j1",))
+    rig.agent.step()
+    rig.agent.step()
+    assert rig.executor.started == [("j1", [0])]
+    assert rig.statuses("j1") == ["running", "running"]
