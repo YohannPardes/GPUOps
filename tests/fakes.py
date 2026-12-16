@@ -91,13 +91,14 @@ class InMemoryMetricsStore(MetricsStore):
     def recent(self, node_id: str, since: datetime) -> list[TelemetryBatch]:
         return [b for b in self._batches if b.node_id == node_id and b.collected_at >= since]
 
+    # Not NotImplementedError: that would pass for a piece still to build, when it's the fake that falls short.
     def gpu_history(
         self, node_id: str, gpu_index: int, since: datetime, until: datetime, step_s: int
     ) -> list[GpuPoint]:
-        raise NotImplementedError
+        raise AssertionError("InMemoryMetricsStore keeps no history: use CannedMetrics or the SQLite store")
 
     def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]:
-        raise NotImplementedError
+        raise AssertionError("InMemoryMetricsStore keeps no history: use CannedMetrics or the SQLite store")
 
     def prune(self, before: datetime) -> int:
         kept = [b for b in self._batches if b.collected_at >= before]
@@ -443,7 +444,7 @@ class CannedCloud(CloudProvider):
         return [o for o in self._offers if o.gpus >= requirement.gpus]
 
     def provision(self, offer: CloudOffer) -> Node:
-        raise NotImplementedError("not needed by these tests")
+        raise AssertionError("CannedCloud rents nothing: use SimulatedProvider")
 
     def nodes(self) -> list[Node]:
         return []
