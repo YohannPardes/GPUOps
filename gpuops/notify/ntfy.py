@@ -3,7 +3,9 @@
 import httpx
 
 from gpuops.domain.notifications import Notification
-from gpuops.notify.base import Notifier
+from gpuops.notify.base import NotificationFailed, Notifier
+
+PRIORITY = {"info": "3", "warning": "4", "critical": "5"}  # ntfy: 3 default, 5 max
 
 
 class NtfyNotifier(Notifier):
@@ -15,4 +17,10 @@ class NtfyNotifier(Notifier):
         self._client = client or httpx.Client(timeout=10)
 
     def notify(self, notification: Notification) -> None:
-        raise NotImplementedError
+        headers = {"Title": notification.title, "Priority": PRIORITY[notification.severity]}
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        try:
+            self._client.post(self._topic_url, content=notification.text, headers=headers).raise_for_status()
+        except httpx.HTTPError as e:
+            raise NotificationFailed(str(e)) from e
