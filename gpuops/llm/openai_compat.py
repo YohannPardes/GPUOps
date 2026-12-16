@@ -8,6 +8,8 @@ from gpuops.llm.base import LlmProvider
 
 
 class OpenAICompatProvider(LlmProvider):
+    """Chat models from any OpenAI-compatible API."""
+
     def __init__(
         self,
         model: str,

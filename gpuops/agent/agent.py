@@ -31,6 +31,9 @@ class QuestionOutcome(BaseModel):
 
 
 class Agent:
+    """Investigates, answers questions and drafts rules and jobs. Its conclusions are grounded and its actions are
+    only proposals."""
+
     def __init__(
         self, llm: LlmProvider, backend: Backend, limits: AgentLimits, ledger: TokenLedger | None = None
     ) -> None:

@@ -12,6 +12,8 @@ JEV_MODEL = "jev-latest"
 
 
 class JevDecisionModel(DecisionModel):
+    """Answers through the Jev API. DecisionUnavailable when it is down, refuses, or answers off the questions."""
+
     def __init__(self, api_key: str, client: httpx.Client | None = None, timeout_s: float = 15) -> None:
         self._api_key = api_key
         self._client = client or httpx.Client(timeout=timeout_s)

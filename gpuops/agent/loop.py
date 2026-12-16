@@ -33,6 +33,8 @@ class Trace:
 
 
 class ToolLoop:
+    """Runs one bounded tool-calling conversation and its single conclusion. Shared by every agent ability."""
+
     def __init__(
         self, llm: LlmProvider, ledger: TokenLedger, clock: Callable[[], datetime], stall_after_calls: int
     ) -> None:

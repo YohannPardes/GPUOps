@@ -1,0 +1,179 @@
+# Agent, LLM providers and decision models
+
+Three packages work together here:
+
+- `gpuops/agent` holds the agent's abilities, its tool loop, its tools and grounding.
+- `gpuops/llm` holds the chat model providers and the daily token meter.
+- `gpuops/decisions` holds the small typed decisions: Jev, the LLM fallback and hard-coded rules.
+
+The agent recommends, and the backend decides: every claim is checked against what really happened in the run, and every action is only a proposal.
+
+## Agent (`gpuops/agent/agent.py`)
+
+Build it with `Agent(llm, backend, limits, ledger=None)`. It uses `backend.clock` as its only clock. When `ledger` is None, the agent creates its own `TokenLedger(limits.daily_tokens)` and meters `llm` on it. When you pass a ledger, `llm` must already be metered on it.
+
+| Method | Returns | Raises |
+|---|---|---|
+| `investigate(about: Anomaly \| Job)` | a grounded `IncidentReport` | `AgentUnavailable` if the provider fails |
+| `answer(question, node_id=None)` | `(Answer, IncidentReport \| None)` | `AgentUnavailable` if the provider fails |
+| `draft_rule(text)` | `RuleDraft` | `DraftRefused`, `AgentUnavailable` |
+| `draft_job(text)` | `JobSpec` | `DraftRefused`, `AgentUnavailable` |
+
+**Contracts**
+
+- **Which budget applies.** An investigation runs within `limits.incident[severity]`, using the anomaly's severity. A failed job always uses the `critical` budget.
+- **The backend owns ids and timestamps.** The model fills a `Finding`. The backend adds `incident_id` (`INC-` and 8 hex characters), `created_at` and `action_ids` to make an `IncidentReport`.
+- **An investigation always returns a report.** If the model gives no valid conclusion, or the daily cap is already reached, the report is built from what the backend knows: node, GPU, severity and symptom. It has category `unknown`, low confidence and `insufficient_evidence`.
+- **Questions only get the read tools.** An `IncidentReport` comes back only if the model found a problem that still has evidence after grounding. `Answer.related_incident_id` then points to it.
+- **Past the daily cap,** `investigate` and `answer` make no LLM call and return an insufficient-evidence result. The drafts raise `AgentUnavailable`.
+- **A draft is one structured call.** It never files anything. A draft that doesn't validate raises `DraftRefused`.
+- **Errors in the API.** The routes are documented to answer 422 for a refused draft. `build_system` is not built yet, so this is not wired.
+
+## Tool loop (`gpuops/agent/loop.py`)
+
+`ToolLoop.run(messages, tools, budget, schema, trace)` works like this:
+
+1. The model calls tools until it stops, or until one of these limits is reached:
+   - `budget.max_tool_calls`
+   - `budget.timeout_s` (wall clock)
+   - `budget.max_tokens` (the run's own count)
+   - `stall_after_calls` stale calls in a row
+   - the daily cap
+2. It then asks the model once for a `schema` conclusion.
+
+What it does along the way:
+
+- **Results.** It returns None if the model gives no valid conclusion. A parse error comes back from the call with `include_raw`; it is never raised.
+- **Provider errors.** Any exception from the provider becomes `AgentUnavailable`.
+- **A stale call** repeats a (tool, args) pair already asked in this run, or fails.
+- **Tool output.** Each output is cut at `MAX_TOOL_OUTPUT_CHARS` (8,000). A tool error goes back to the model as text.
+- **The trace.** `Trace` records `tools_called` (successful calls only), `docs_retrieved`, `actions_filed`, and `exhausted` (a limit cut the run short).
+- **The caller's list.** It doesn't change the caller's `messages`.
+
+`ask_structured(llm, schema, messages)` is the single structured call that the conclusions and the drafts share.
+
+## Grounding (`gpuops/agent/grounding.py`)
+
+`ground(conclusion, trace)` checks a conclusion against the trace:
+
+- It keeps only the evidence whose `source` is a tool that ran, or a knowledge document that was retrieved.
+- It keeps only the `knowledge_sources` that were retrieved.
+- It replaces an `IncidentReport`'s `action_ids` with the proposals that were really filed.
+- If the run was cut short, or no evidence is left, the conclusion becomes `insufficient_evidence` with `confidence="low"`.
+
+It checks where each piece of evidence came from, not what the evidence says.
+
+## Tools (`gpuops/agent/tools.py`)
+
+`Backend` holds what the tools read and file through:
+
+- `metrics`, `nodes` and `jobs` (the storage ABCs)
+- `knowledge` (`KnowledgeBase`)
+- `cloud` (`CloudProvider` by name)
+- `estimate(JobSpec) -> Placement`, the scheduler's dry run
+- `propose(...) -> ActionProposal`, the actions module's policy
+- `clock`
+
+PR 27 changes `propose` and `cloud`.
+
+- **`read_tools(backend, trace)`** gives:
+  - `get_fleet_status`
+  - `get_gpu_history` (minutes up to 1,440, `step_s` from 10 to 3,600)
+  - `get_system_history`
+  - `list_jobs` (newest first, `limit` up to 50, default 20)
+  - `get_job_logs` (`tail` from 1 to 500)
+  - `get_job_profile`
+  - `estimate_job_resources`
+  - `search_knowledge` (`kind="incident"` searches past incidents)
+  - `get_cloud_offers` (cheapest first)
+
+  Arguments out of range are refused.
+- **`action_tools(backend, trace, incident_id)`** gives one tool per `ActionKind`, named after it. A tool only calls `backend.propose`, links the proposal to the incident, and tells the model whether the proposal runs on its own or waits for approval. The policy in the actions module decides which.
+
+## LLM providers (`gpuops/llm`)
+
+`LlmProvider.chat_model()` returns a LangChain `BaseChatModel` that can bind tools and give structured output. It has two implementations, and each builds its model once and reuses it:
+
+| Provider | Defaults |
+|---|---|
+| `OpenAICompatProvider(model, api_key, base_url=None)` | `timeout_s=60`, `max_retries=1`; any OpenAI-compatible API |
+| `OllamaProvider(base_url, model)` | `timeout_s=120`, `keep_alive="30m"` |
+
+`llm_from_env(env)` in `gpuops/container.py` picks the provider from environment variables:
+
+| Variable | Meaning |
+|---|---|
+| `LLM_PROVIDER` | `hosted` (the default) or `ollama`. Any other value raises `ValueError`. |
+| `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` (optional) | Used when the provider is hosted. |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | Used when the provider is Ollama. |
+
+`TokenLedger(daily_tokens, clock)` counts tokens per UTC day of the clock, is thread-safe, and offers `spend`, `exhausted` and `remaining`. `MeteredLlm(inner, ledger)` charges the ledger with the usage of every call its chat model makes, whether plain, with tools or structured. Give every module the same metered provider and the cap covers them all. It counts tokens; it doesn't refuse calls.
+
+## Decision models (`gpuops/decisions`)
+
+`DecisionModel.decide(state, questions) -> dict[str, Decision]` answers several typed questions in one call. It raises `DecisionUnavailable` when it can't answer. The questions come from `gpuops/domain/decisions.py`:
+
+| Question | Decision value |
+|---|---|
+| `YesNo` | a bool |
+| `Choice` | an option key |
+| `Score` | a level index, possibly fractional |
+
+`fits(question, decision)` checks the value's type and range. There are four implementations:
+
+- **`JevDecisionModel(api_key)`** posts to `https://api.typesafe.ai/v1/systemone` with model `jev-latest` and a 15 s timeout.
+  - Yes/no questions go over the wire as `noul`, and the answer is yes when its probability is at least 0.5.
+  - A choice's options go over the wire as `criteria`.
+  - It is unavailable on an HTTP error, a malformed answer, or answers that don't fit the questions.
+  - The key comes from `JEV_DECISION_MODEL_KEY`, which only the integration test reads today.
+- **`LlmDecisionModel(llm)`** asks the chat model for structured output. It is unavailable if the call fails, or if the answers miss a key or don't fit. An Ollama answerer is the same class given an Ollama provider.
+- **`RuleDecisions()`** answers every question with its `default` at confidence 1. It is unavailable if any question has no default.
+- **`FallbackDecisions(models)`** returns the first model's answers that don't raise. It is unavailable if none answers.
+
+`DecisionRoutes`, the `decisions` section of config.yaml, lists the answerers to try for each need: `fast`, `cheap`, `quality`, `complex` and `routing`.
+
+## Configuration
+
+`AgentLimits`, the `agent` section of config.yaml, has these fields:
+
+| Field | Meaning |
+|---|---|
+| `incident` | a `Budget` for each severity |
+| `question` | a `Budget` for questions |
+| `drafting` | a `Budget` for drafts |
+| `stall_after_calls` | how many stale calls stop a run (default 3) |
+| `daily_tokens` | the daily token cap |
+
+A `Budget` has `max_tool_calls`, `timeout_s` and `max_tokens`. No config.yaml is checked in yet. The e2e tests build their limits in `tests/e2e/conftest.py`.
+
+## Testing
+
+Module tests use `FakeLlm` from `tests/fakes.py`. It knows no prompts or tool names, plays a script of tool calls, reports `tokens_per_call`, can be `down`, and shows `last_prompt`. The test files are:
+
+- `test_agent.py`: the four abilities, on the small backend in `tests/modules/agent_backend.py`
+- `test_tool_loop.py`: limits, stalls, cuts and provider failure
+- `test_grounding.py`
+- `test_agent_tools.py`
+- `test_llm.py`: one contract suite over Ollama, hosted and the fake, plus the env switch and timeouts
+- `test_llm_metering.py`
+- `test_decisions.py`: one contract suite over Jev (on an `httpx.MockTransport`), the LLM and the fallback
+
+Run them with:
+
+```
+uv run pytest tests/modules/test_agent.py tests/modules/test_tool_loop.py tests/modules/test_grounding.py \
+  tests/modules/test_agent_tools.py tests/modules/test_llm.py tests/modules/test_llm_metering.py tests/modules/test_decisions.py
+```
+
+Real models and Jev are opt-in with `uv run pytest -m integration`. That needs `LLM_PROVIDER` and its variables, or `JEV_DECISION_MODEL_KEY`.
+
+## Known limits
+
+- **Not wired yet.** `build_system` raises `NotImplementedError`. Until it is built, nothing calls the agent from the routes or the tick, and nothing turns `DecisionRoutes` into chains.
+- **Time budget.** `timeout_s` is checked between calls. A run can overrun it by up to one provider timeout.
+- **Unused drafting budget.** `limits.drafting` isn't used: a draft is one call, bounded only by the provider timeout and the daily cap.
+- **Grounding** checks where evidence came from, not what it says.
+- **The cap doesn't stop the LLM decision answerer.** Past the daily cap, `LlmDecisionModel` still calls the LLM: the meter counts its tokens but doesn't refuse. That contradicts the `daily_tokens` comment ("only deterministic work and Jev continue").
+- **"Jev is never the only one" isn't enforced.** `DecisionRoutes` says so, but a route of just `["jev"]` validates.
+- **Guessed Jev format.** The Jev request and answer format is inferred from the test fake, and only the integration test checks it.
+- **Full scans.** `get_job_profile` reads every job in the store.

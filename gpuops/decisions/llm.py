@@ -17,6 +17,8 @@ class LlmDecisions(BaseModel):
 
 
 class LlmDecisionModel(DecisionModel):
+    """Answers with the chat model's structured output; given an Ollama provider, it is the Ollama answerer."""
+
     def __init__(self, llm: LlmProvider) -> None:
         self._llm = llm
 

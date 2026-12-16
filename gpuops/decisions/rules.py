@@ -7,6 +7,8 @@ from gpuops.domain.decisions import Decision, Question
 
 
 class RuleDecisions(DecisionModel):
+    """Answers with each question's default: the last resort of a chain, needing no model."""
+
     def decide(self, state: dict[str, Any], questions: dict[str, Question]) -> dict[str, Decision]:
         """Every question answered with its default, at full confidence. DecisionUnavailable if one has none."""
         missing = [key for key, q in questions.items() if q.default is None]
