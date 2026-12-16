@@ -78,7 +78,7 @@ The job views and placement both use these:
 ## Node agent
 
 `NodeAgent(node_id, source, executor, control).step()` is one poll, and a timer calls it. In order, it:
-1. Pushes a telemetry sample. A failed push is skipped, so the job reporting still happens.
+1. Pushes a telemetry sample. A sample that can't be read (`TelemetryUnavailable`) or sent is skipped, so the job reporting still happens.
 2. Reports every job it runs. A job that has ended is reported once, then forgotten. A job's status is read once per report, so the status it reports is the one it acts on.
 3. Starts each new assignment. If `JobStartFailed` is raised, it reports the job `failed` with the error in `log_tail`.
 4. Passes each stop request to the job, once.
