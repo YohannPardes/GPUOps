@@ -1,14 +1,16 @@
 """The agent's tools: read tools return the backend's facts, action tools only file proposals."""
 
+import json
+from datetime import timedelta
 from typing import Any, get_args
 
 import pytest
 from langchain_core.tools import BaseTool
 
 from gpuops.agent.loop import Trace
-from gpuops.agent.tools import Backend, make_tools
+from gpuops.agent.tools import Backend, action_tools, read_tools
 from gpuops.domain.actions import ActionKind
-from tests.modules.agent_backend import FAILED, SPEC, RecordingProposals, make_backend
+from tests.modules.agent_backend import FAILED, NOW, SPEC, RecordingProposals, make_backend
 
 
 @pytest.fixture
@@ -19,6 +21,10 @@ def proposals() -> RecordingProposals:
 @pytest.fixture
 def backend(proposals: RecordingProposals) -> Backend:
     return make_backend(proposals)
+
+
+def make_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -> list[BaseTool]:
+    return read_tools(backend, trace) + action_tools(backend, trace, incident_id)
 
 
 def call(tools: list[BaseTool], name: str, **args: Any) -> str:
@@ -45,6 +51,31 @@ def test_read_tools_return_the_backends_facts(backend: Backend, name: str, args:
 
     assert expected in call(make_tools(backend, trace), name, **args)
     assert trace.actions_filed == []  # reading never files anything
+
+
+@pytest.mark.parametrize(
+    ("name", "args"),
+    [
+        ("get_job_logs", {"job_id": "j-1", "tail": 0}),
+        ("get_gpu_history", {"node_id": "workstation", "gpu_index": 0, "minutes": 1_000_000}),
+        ("get_gpu_history", {"node_id": "workstation", "gpu_index": 0, "step_s": 0}),
+        ("get_system_history", {"node_id": "workstation", "minutes": -5}),
+    ],
+)
+def test_read_tools_refuse_arguments_out_of_range(backend: Backend, name: str, args: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        call(make_tools(backend, Trace()), name, **args)
+
+
+def test_list_jobs_gives_the_most_recent_ones_first_up_to_a_limit(backend: Backend) -> None:
+    for minute in range(30):
+        backend.jobs.save(
+            FAILED.model_copy(update={"id": f"old-{minute}", "submitted_at": NOW - timedelta(minutes=minute + 1)})
+        )
+
+    jobs = json.loads(call(make_tools(backend, Trace()), "list_jobs", limit=5))
+
+    assert [j["id"] for j in jobs] == ["j-1", "old-0", "old-1", "old-2", "old-3"]
 
 
 def test_retrieved_documents_are_recorded(backend: Backend) -> None:
@@ -82,8 +113,13 @@ ACTION_CALLS: dict[str, dict[str, Any]] = {
 }
 
 
-def test_there_is_one_action_tool_per_action_kind() -> None:
+def test_there_is_one_action_tool_per_action_kind(backend: Backend) -> None:
     assert set(ACTION_CALLS) == set(get_args(ActionKind))
+    assert {t.name for t in action_tools(backend, Trace())} == set(get_args(ActionKind))
+
+
+def test_no_read_tool_can_file_an_action(backend: Backend) -> None:
+    assert not {t.name for t in read_tools(backend, Trace())} & set(get_args(ActionKind))
 
 
 @pytest.mark.parametrize("kind", list(ACTION_CALLS))

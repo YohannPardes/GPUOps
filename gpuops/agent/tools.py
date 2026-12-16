@@ -5,9 +5,10 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 from langchain_core.tools import BaseTool, tool
+from pydantic import Field
 from pydantic_core import to_jsonable_python
 
 from gpuops.agent.loop import Trace
@@ -19,6 +20,10 @@ from gpuops.domain.monitoring import RuleDraft, Severity
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.storage.base import JobStore, MetricsStore, NodeStore
+
+# bounds on history windows, so one call can't ask for months of points
+Minutes = Annotated[float, Field(gt=0, le=24 * 60)]
+Step = Annotated[int, Field(ge=10, le=3600)]
 
 # files a proposal: (kind, params, reason, incident_id) -> the proposal, with its id and permission set
 Propose = Callable[[ActionKind, dict[str, Any], str, str | None], ActionProposal]
@@ -38,15 +43,12 @@ class Backend:
     clock: Callable[[], datetime]
 
 
-def make_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -> list[BaseTool]:
-    """Every read tool and every action tool, one per ActionKind. Search hits are recorded in trace.docs_retrieved,
-    filed proposals in trace.actions_filed; proposals are linked to incident_id."""
+def read_tools(backend: Backend, trace: Trace) -> list[BaseTool]:
+    """The tools that only read facts. Search hits are recorded in trace.docs_retrieved."""
 
     def since(minutes: float) -> tuple[datetime, datetime]:
         now = backend.clock()
         return now - timedelta(minutes=minutes), now
-
-    # --- read tools ---
 
     @tool
     def get_fleet_status() -> str:
@@ -54,24 +56,28 @@ def make_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -
         return _json([{"node": n, "latest": backend.metrics.latest(n.id)} for n in backend.nodes.list()])
 
     @tool
-    def get_gpu_history(node_id: str, gpu_index: int, minutes: float = 15, step_s: int = 60) -> str:
+    def get_gpu_history(node_id: str, gpu_index: int, minutes: Minutes = 15, step_s: Step = 60) -> str:
         """One GPU's recent history in buckets: utilization, average and peak VRAM and temperature, throttling."""
         return _json(backend.metrics.gpu_history(node_id, gpu_index, *since(minutes), step_s))
 
     @tool
-    def get_system_history(node_id: str, minutes: float = 15, step_s: int = 60) -> str:
+    def get_system_history(node_id: str, minutes: Minutes = 15, step_s: Step = 60) -> str:
         """A node's recent CPU and RAM use in buckets, with the CPU peak."""
         return _json(backend.metrics.system_history(node_id, *since(minutes), step_s))
 
     @tool
-    def list_jobs(status: JobStatus | None = None, node_id: str | None = None) -> str:
-        """Jobs with their spec, status, placement, progress and checkpoints (logs: get_job_logs)."""
+    def list_jobs(
+        status: JobStatus | None = None, node_id: str | None = None, limit: Annotated[int, Field(ge=1, le=50)] = 20
+    ) -> str:
+        """The most recent jobs first, with their spec, status, placement, progress and checkpoints
+        (logs: get_job_logs)."""
         jobs = backend.jobs.list([status] if status else None)
         on_node = [j for j in jobs if node_id is None or (j.placement and j.placement.node_id == node_id)]
-        return _json([j.model_dump(exclude={"log_tail"}) for j in on_node])
+        recent = sorted(on_node, key=lambda j: j.submitted_at, reverse=True)[:limit]
+        return _json([j.model_dump(exclude={"log_tail"}) for j in recent])
 
     @tool
-    def get_job_logs(job_id: str, tail: int = 50) -> str:
+    def get_job_logs(job_id: str, tail: Annotated[int, Field(ge=1, le=500)] = 50) -> str:
         """The last output lines of a job, as its node agent reported them."""
         job = backend.jobs.get(job_id)
         if job is None:
@@ -110,7 +116,22 @@ def make_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -
         offers = [o for provider in backend.cloud.values() for o in provider.offers(need)]
         return _json(sorted(offers, key=lambda o: o.cost_per_hour))
 
-    # --- action tools: each only files a proposal ---
+    return [
+        get_fleet_status,
+        get_gpu_history,
+        get_system_history,
+        list_jobs,
+        get_job_logs,
+        get_job_profile,
+        estimate_job_resources,
+        search_knowledge,
+        get_cloud_offers,
+    ]
+
+
+def action_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -> list[BaseTool]:
+    """One tool per ActionKind, named after it. Each only files a proposal, linked to incident_id and recorded in
+    trace.actions_filed."""
 
     def file(kind: ActionKind, params: dict[str, Any], reason: str) -> str:
         proposal = backend.propose(kind, params, reason, incident_id)
@@ -159,15 +180,6 @@ def make_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -
         return file("send_notification", {"severity": severity, "title": title, "text": text}, reason)
 
     return [
-        get_fleet_status,
-        get_gpu_history,
-        get_system_history,
-        list_jobs,
-        get_job_logs,
-        get_job_profile,
-        estimate_job_resources,
-        search_knowledge,
-        get_cloud_offers,
         schedule_job,
         cancel_job,
         move_job,

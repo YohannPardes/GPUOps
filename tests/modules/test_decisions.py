@@ -104,6 +104,40 @@ def test_no_questions_no_answers(make: Callable[[bool], DecisionModel]) -> None:
     assert make(True).decide(STATE, {}) == {}
 
 
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"investigate": {"value": True, "confidence": 0.9}},  # a question left unanswered
+        {
+            "investigate": {"value": True, "confidence": 0.9},
+            "category": {"value": "not-an-option", "confidence": 0.8},
+            "severity": {"value": 2.0, "confidence": 0.7},
+        },
+        {
+            "investigate": {"value": True, "confidence": 0.9},
+            "category": {"value": "cuda_oom", "confidence": 0.8},
+            "severity": {"value": 7.0, "confidence": 0.7},  # past the last level
+        },
+    ],
+    ids=["missing", "not-an-option", "out-of-range"],
+)
+def test_llm_answers_that_do_not_fit_the_questions_are_unavailable(answers: dict[str, Any]) -> None:
+    with pytest.raises(DecisionUnavailable):
+        LlmDecisionModel(FakeLlm(answers=[{"answers": answers}])).decide(STATE, QUESTIONS)
+
+
+def test_a_jev_choice_outside_the_options_is_unavailable() -> None:
+    def off_menu(request: httpx.Request) -> httpx.Response:
+        response = json.loads(jev_server(request).content)
+        response["answers"]["category"]["choice"] = "not-an-option"
+        return httpx.Response(200, json=response)
+
+    model = JevDecisionModel("test-key", client=httpx.Client(transport=httpx.MockTransport(off_menu)))
+
+    with pytest.raises(DecisionUnavailable):
+        model.decide(STATE, QUESTIONS)
+
+
 # --- hard-coded answers ---
 
 
