@@ -4,8 +4,7 @@ from abc import ABC, abstractmethod
 
 from pydantic import BaseModel
 
-from gpuops.api.schemas import Assignment
-from gpuops.domain.jobs import RunState
+from gpuops.domain.jobs import Assignment, RunState
 from gpuops_job import JobState
 
 

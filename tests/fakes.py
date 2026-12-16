@@ -15,13 +15,12 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
-from gpuops.api.schemas import Assignment, JobStatusReport, NodeOrders
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.actions import ActionProposal, ApprovalStatus
 from gpuops.domain.decisions import Decision, Question
 from gpuops.domain.fleet import CloudOffer, GpuRequirement, Node
 from gpuops.domain.incidents import IncidentReport
-from gpuops.domain.jobs import Job, JobStatus, RunState
+from gpuops.domain.jobs import Assignment, Job, JobStatus, JobStatusReport, NodeOrders, RunState
 from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
 from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch

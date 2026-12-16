@@ -145,3 +145,18 @@ class CloudOffer(GpuOffer):
     provider: str
     offer_id: str
     region: str | None = None
+
+
+class GpuView(Gpu):
+    """A GPU with its latest measurements (None until the node first reports)."""
+
+    vram_total_gb: float  # from the fleet.yaml catalog
+    utilization_pct: float | None = None
+    memory_used_mb: float | None = None
+    temperature_c: float | None = None
+
+
+class NodeView(Node):
+    """What GET /api/fleet shows of a node: the same GPUs, with their measurements."""
+
+    gpus: list[GpuView]

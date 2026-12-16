@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 
 import httpx
 
-from gpuops.api.schemas import JobStatusReport, NodeOrders
+from gpuops.domain.jobs import JobStatusReport, NodeOrders
 from gpuops.domain.telemetry import TelemetryBatch
 
 

@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, status
 
 from gpuops.api.auth import require_node_token
-from gpuops.api.schemas import JobStatusReport, NodeOrders
+from gpuops.domain.jobs import JobStatusReport, NodeOrders
 from gpuops.domain.telemetry import TelemetryBatch
 
 router = APIRouter(prefix="/api", tags=["node agent"], dependencies=[Depends(require_node_token)])
@@ -17,7 +17,8 @@ def push_telemetry(batch: TelemetryBatch) -> None:
 
 @router.get("/nodes/{node_id}/assignments")
 def assignments(node_id: str) -> NodeOrders:
-    """Jobs placed on this node that it hasn't started yet, and running jobs it must stop at their next checkpoint."""
+    """Jobs placed on this node that it hasn't started yet, running jobs it must stop at their next checkpoint, and
+    cancelled jobs it must kill now."""
     raise NotImplementedError
 
 

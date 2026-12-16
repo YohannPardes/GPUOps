@@ -7,9 +7,9 @@ from typing import Any
 import pytest
 
 from gpuops.agent.agent import Agent, AgentUnavailable, DraftRefused
-from gpuops.agent.loop import TokenLedger
 from gpuops.domain.agent import AgentLimits, Budget
 from gpuops.domain.monitoring import Anomaly
+from gpuops.llm.metering import TokenLedger
 from tests.fakes import FakeClock, FakeLlm
 from tests.modules.agent_backend import FAILED, NOW, RecordingProposals, make_backend
 

@@ -5,8 +5,7 @@ import subprocess
 from pathlib import Path
 
 import gpuops_job
-from gpuops.api.schemas import Assignment
-from gpuops.domain.jobs import RunState
+from gpuops.domain.jobs import Assignment, RunState
 from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
 from gpuops_job import CHECKPOINTED_EXIT_CODE, JobState, read_state
 
@@ -25,6 +24,7 @@ class SubprocessExecutor(JobExecutor):
         for leftover in ("stop", "state.json"):  # a stop request or state from an earlier run doesn't apply
             (folder / leftover).unlink(missing_ok=True)
         env = os.environ | {
+            "CUDA_DEVICE_ORDER": "PCI_BUS_ID",  # number GPUs as NVML does, not fastest first
             "CUDA_VISIBLE_DEVICES": ",".join(map(str, assignment.gpu_indices)),
             "PYTHONUNBUFFERED": "1",
             gpuops_job.STOP_FILE_ENV: str(folder / "stop"),

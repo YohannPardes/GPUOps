@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from gpuops.api.schemas import Assignment, JobStatusReport, NodeOrders
+from gpuops.domain.jobs import Assignment, JobStatusReport, NodeOrders
 from gpuops.node_agent.control_plane import ControlPlaneUnavailable, HttpControlPlane, JobNotPlaced
 from tests.modules.samples import batch
 

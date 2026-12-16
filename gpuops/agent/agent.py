@@ -7,13 +7,14 @@ from pydantic import BaseModel
 
 from gpuops.agent import prompts
 from gpuops.agent.grounding import ground
-from gpuops.agent.loop import AgentUnavailable, TokenLedger, ToolLoop, Trace, ask_structured
+from gpuops.agent.loop import AgentUnavailable, ToolLoop, Trace, ask_structured
 from gpuops.agent.tools import Backend, action_tools, read_tools
 from gpuops.domain.agent import AgentLimits
 from gpuops.domain.incidents import Answer, Finding, IncidentReport
 from gpuops.domain.jobs import Job, JobSpec
 from gpuops.domain.monitoring import Anomaly, RuleDraft, Severity
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.metering import MeteredLlm, TokenLedger
 
 __all__ = ["Agent", "AgentUnavailable", "DraftRefused"]  # AgentUnavailable is raised from the loop too
 
@@ -33,12 +34,17 @@ class Agent:
     def __init__(
         self, llm: LlmProvider, backend: Backend, limits: AgentLimits, ledger: TokenLedger | None = None
     ) -> None:
+        """`ledger` is the daily cap `llm` is already metered on, shared with the other modules' LLM calls. Without
+        one, the agent keeps its own and meters `llm` on it."""
+        self._clock = backend.clock  # one clock for the agent and its tools
+        if ledger is None:
+            ledger = TokenLedger(limits.daily_tokens, self._clock)
+            llm = MeteredLlm(llm, ledger)
         self._llm = llm
         self._backend = backend
         self._limits = limits
-        self._clock = backend.clock  # one clock for the agent and its tools
-        self._ledger = ledger or TokenLedger(limits.daily_tokens, self._clock)
-        self._loop = ToolLoop(llm, self._ledger, self._clock, limits.stall_after_calls)
+        self._ledger = ledger
+        self._loop = ToolLoop(llm, ledger, self._clock, limits.stall_after_calls)
 
     def investigate(self, about: Anomaly | Job) -> IncidentReport:
         """Investigate an anomaly or a failed job within the budget for its severity. Always returns a grounded

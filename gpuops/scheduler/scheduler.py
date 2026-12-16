@@ -4,15 +4,27 @@ reports. Deterministic: no LLM."""
 from collections.abc import Callable
 from datetime import datetime
 
-from gpuops.api.schemas import Assignment, JobStatusReport, NodeOrders
 from gpuops.domain.fleet import GpuState
-from gpuops.domain.jobs import Job, JobSpec, JobStatus
+from gpuops.domain.jobs import (
+    MAX_IMPORTANCE,
+    MIN_IMPORTANCE,
+    Assignment,
+    Job,
+    JobSpec,
+    JobStatus,
+    JobStatusReport,
+    NodeOrders,
+)
 from gpuops.scheduler.placement import PlacementPolicy
 from gpuops.storage.base import JobStore
 
 
 class UnknownJob(LookupError):
     """The job doesn't exist, or isn't placed on the node that reports it."""
+
+
+class InvalidJobState(Exception):
+    """The job isn't in a state that allows this change."""
 
 
 class Scheduler:
@@ -41,7 +53,8 @@ class Scheduler:
         """Offer every queued job a GPU, in the order of jobs(). `gpus` carry what is measured; the VRAM committed to
         each GPU is counted here from the jobs placed on it. A job that needs others to make room asks them to
         stop at their next checkpoint, and holds that room until they have, so no less important job takes it."""
-        placed = self._jobs.list(["assigned", "running", "stopping"])
+        # a cancelled job keeps its VRAM until its node reports it gone
+        placed = [j for j in self._jobs.list(["assigned", "running", "stopping", "cancelled"]) if j.placement]
         stopping = {j.id for j in placed if j.status == "stopping"}
         queued = self.jobs("queued")
         waiting = [j for j in queued if _waits_for(j, stopping)]
@@ -72,8 +85,9 @@ class Scheduler:
             self._jobs.save(job)
 
     def orders(self, node_id: str) -> NodeOrders:
-        """Jobs assigned to the node that it must start (resume when they ran before), and jobs it must stop."""
-        live = _in_offer_order(self._jobs.list(["assigned", "stopping"]))  # not every job ever stored
+        """Jobs assigned to the node that it must start (resume when they ran before), jobs it must stop, and
+        cancelled jobs it must kill."""
+        live = _in_offer_order(self._jobs.list(["assigned", "stopping", "cancelled"]))  # not every job ever stored
         on_node = [j for j in live if j.placement and j.placement.node_id == node_id]
         start = [
             Assignment(
@@ -82,7 +96,44 @@ class Scheduler:
             for j in on_node
             if j.status == "assigned" and j.placement
         ]
-        return NodeOrders(start=start, stop=[j.id for j in on_node if j.status == "stopping"])
+        return NodeOrders(
+            start=start,
+            stop=[j.id for j in on_node if j.status == "stopping"],
+            kill=[j.id for j in on_node if j.status == "cancelled"],  # placed and cancelled: still on the node
+        )
+
+    def cancel(self, job_id: str) -> Job:
+        """End the job for good. A queued job is cancelled at once. A placed one is cancelled too, and stays in its
+        node's orders().kill until the node reports it gone. UnknownJob if there's no such job, InvalidJobState
+        if it already ended."""
+        job = self._find(job_id)
+        if job.status not in ACTIVE:
+            raise InvalidJobState(f"{job_id} is {job.status}")
+        job.status, job.finished_at = "cancelled", self._clock()
+        self._jobs.save(job)
+        return job
+
+    def move(self, job_id: str) -> Job:
+        """Ask a running job that checkpoints to stop at its next checkpoint; it then goes back to the queue and is
+        placed again. UnknownJob if there's no such job, InvalidJobState for any other job."""
+        job = self._find(job_id)
+        if job.status != "running" or not job.spec.checkpointable:
+            raise InvalidJobState(f"{job_id} is {job.status} and only a running job that checkpoints can move")
+        job.status = "stopping"
+        self._jobs.save(job)
+        return job
+
+    def set_importance(self, job_id: str, importance: int) -> Job:
+        """Change a job's importance; its place in the queue and which jobs it may stop follow from it.
+        UnknownJob if there's no such job, InvalidJobState if it already ended, ValueError if out of range."""
+        if not MIN_IMPORTANCE <= importance <= MAX_IMPORTANCE:
+            raise ValueError(f"importance must be {MIN_IMPORTANCE} to {MAX_IMPORTANCE}, not {importance}")
+        job = self._find(job_id)
+        if job.status not in ACTIVE:
+            raise InvalidJobState(f"{job_id} is {job.status}")
+        job.spec = job.spec.model_copy(update={"importance": importance})
+        self._jobs.save(job)
+        return job
 
     def report(self, node_id: str, job_id: str, report: JobStatusReport) -> Job:
         """Apply what the node agent says about a job placed on it. A checkpointed job goes back to the queue.
@@ -90,11 +141,16 @@ class Scheduler:
         job = self._jobs.get(job_id)
         if (
             job is None
-            or job.status not in ("assigned", "running", "stopping")
+            or job.status not in ("assigned", "running", "stopping", "cancelled")
             or job.placement is None
             or job.placement.node_id != node_id
         ):
             raise UnknownJob(job_id)
+        if job.status == "cancelled":  # being killed: it stays cancelled, and leaves the node once it has ended
+            if report.status != "running":
+                job.placement = None
+                self._jobs.save(job)
+            return job
         now = self._clock()
         previous_progress = job.progress
         job.log_tail = report.log_tail or job.log_tail
@@ -114,6 +170,15 @@ class Scheduler:
             job.status, job.exit_code, job.finished_at = report.status, report.exit_code, now
         self._jobs.save(job)
         return job
+
+    def _find(self, job_id: str) -> Job:
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise UnknownJob(job_id)
+        return job
+
+
+ACTIVE: tuple[JobStatus, ...] = ("queued", "assigned", "running", "stopping")  # not ended yet
 
 
 def _in_offer_order(jobs: list[Job]) -> list[Job]:

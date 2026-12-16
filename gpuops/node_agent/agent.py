@@ -2,7 +2,7 @@
 
 from contextlib import suppress
 
-from gpuops.api.schemas import JobStatusReport
+from gpuops.domain.jobs import JobStatusReport
 from gpuops.node_agent.control_plane import ControlPlane, ControlPlaneUnavailable, JobNotPlaced
 from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
 from gpuops.node_agent.sources.base import TelemetrySource
@@ -19,10 +19,12 @@ class NodeAgent:
         self._control = control
         self._handles: dict[str, JobHandle] = {}  # the jobs it runs, by id
         self._stop_sent: set[str] = set()
+        self._killed: set[str] = set()  # each kill is carried out and reported once
 
     def step(self) -> None:
         """One poll: push a telemetry sample, report the state of every job it runs (dropping finished ones),
-        then start new assignments and pass stop requests on (once each). The main loop calls it on a timer.
+        then start new assignments, pass stop requests on and carry out kills (once each). The main loop calls it
+        on a timer.
         A job the control plane no longer places here is killed; a job that can't start is reported failed.
         Raises ControlPlaneUnavailable when jobs can't be reported or orders fetched, so the loop backs off;
         a lost telemetry sample alone doesn't stop the jobs' part."""
@@ -47,6 +49,20 @@ class NodeAgent:
             if job_id in self._handles and job_id not in self._stop_sent:
                 self._executor.request_stop(self._handles[job_id])
                 self._stop_sent.add(job_id)
+        for job_id in orders.kill:
+            if job_id not in self._killed:
+                self._kill(job_id)
+                self._killed.add(job_id)
+
+    def _kill(self, job_id: str) -> None:
+        """Kill the job and report it failed; a job it never started is reported failed too, so the control plane
+        hears it is gone."""
+        handle = self._handles.get(job_id)
+        if handle is None:
+            self._send(job_id, JobStatusReport(status="failed"))
+            return
+        self._executor.kill(handle)
+        self._report(handle)  # reports it failed and forgets it
 
     def _report(self, handle: JobHandle) -> None:
         """Report the job, and forget it once it ended. Its status is read once, so the report sent is the state

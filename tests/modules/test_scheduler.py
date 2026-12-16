@@ -7,12 +7,11 @@ from typing import Any
 
 import pytest
 
-from gpuops.api.schemas import JobStatusReport
 from gpuops.domain.fleet import GpuState
-from gpuops.domain.jobs import JobSpec, SchedulingConfig
+from gpuops.domain.jobs import JobSpec, JobStatusReport, SchedulingConfig
 from gpuops.scheduler.estimates import remaining_s
 from gpuops.scheduler.placement import BestFitPlacement
-from gpuops.scheduler.scheduler import Scheduler, UnknownJob
+from gpuops.scheduler.scheduler import InvalidJobState, Scheduler, UnknownJob
 from gpuops_job import CHECKPOINTED_EXIT_CODE
 from tests.fakes import FakeClock, InMemoryJobStore
 
@@ -267,3 +266,91 @@ def test_a_cycle_that_changes_nothing_writes_nothing(bench: Bench) -> None:
     writes = bench.store.writes
     bench.cycle()
     assert bench.store.writes == writes
+
+
+# --- changes asked for by actions ---
+
+
+def test_a_queued_job_is_cancelled_at_once_and_never_placed(bench: Bench) -> None:
+    job_id = bench.submit()
+    bench.scheduler.cancel(job_id)
+    bench.cycle()
+
+    assert bench.status(job_id) == "cancelled"
+    assert bench.scheduler.orders("a").start == []
+
+
+def test_a_running_job_is_cancelled_and_killed_until_its_node_reports_it_gone(bench: Bench) -> None:
+    job_id = bench.running()
+    bench.scheduler.cancel(job_id)
+
+    assert bench.status(job_id) == "cancelled"
+    assert bench.scheduler.orders("a").kill == [job_id]
+    bench.report(job_id, "running")  # a report sent before the kill arrived changes nothing
+    assert bench.scheduler.orders("a").kill == [job_id]
+
+    bench.report(job_id, "failed")
+    assert bench.status(job_id) == "cancelled"
+    assert bench.scheduler.orders("a").kill == []
+
+
+def test_a_cancelled_job_frees_its_gpu_for_the_next_one(bench: Bench) -> None:
+    first = bench.running()
+    waiting = bench.submit(BIG)
+    bench.cycle()
+    assert bench.status(waiting) == "queued"
+
+    bench.scheduler.cancel(first)
+    bench.cycle()
+    assert bench.status(waiting) == "queued"  # its VRAM is held until the node says it is gone
+    bench.report(first, "failed")
+    bench.cycle()
+    assert bench.status(waiting) == "assigned"
+
+
+def test_only_a_job_that_has_not_ended_can_be_cancelled(bench: Bench) -> None:
+    job_id = bench.running()
+    bench.report(job_id, "succeeded", exit_code=0)
+    with pytest.raises(InvalidJobState):
+        bench.scheduler.cancel(job_id)
+    with pytest.raises(UnknownJob):
+        bench.scheduler.cancel("nope")
+
+
+def test_a_moved_job_stops_at_its_checkpoint_and_is_placed_again(bench: Bench) -> None:
+    job_id = bench.running(checkpointable=True)
+    bench.scheduler.move(job_id)
+    assert bench.status(job_id) == "stopping"
+    assert bench.scheduler.orders("a").stop == [job_id]
+
+    bench.report(job_id, "checkpointed", exit_code=CHECKPOINTED_EXIT_CODE)
+    bench.cycle()
+    assert bench.status(job_id) == "assigned"
+    assert [a.resume for a in bench.scheduler.orders("a").start] == [True]
+
+
+def test_only_a_running_job_that_checkpoints_can_be_moved(bench: Bench) -> None:
+    plain = bench.running()
+    with pytest.raises(InvalidJobState):
+        bench.scheduler.move(plain)
+    queued = bench.submit()
+    with pytest.raises(InvalidJobState):
+        bench.scheduler.move(queued)
+    with pytest.raises(UnknownJob):
+        bench.scheduler.move("nope")
+
+
+def test_a_new_importance_changes_the_queue_order(bench: Bench) -> None:
+    first, second = bench.submit(), bench.submit()
+    bench.scheduler.set_importance(second, 4)
+
+    assert [j.id for j in bench.scheduler.jobs("queued")] == [second, first]
+
+
+def test_importance_can_only_change_within_range_and_before_the_job_ends(bench: Bench) -> None:
+    job_id = bench.submit()
+    with pytest.raises(ValueError):
+        bench.scheduler.set_importance(job_id, 99)
+    bench.scheduler.cancel(job_id)
+    with pytest.raises(InvalidJobState):
+        bench.scheduler.set_importance(job_id, 3)
