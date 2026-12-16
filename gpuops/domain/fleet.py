@@ -83,7 +83,23 @@ class FleetConfig(BaseModel):
     def _check_references(self) -> "FleetConfig":
         """Unique node ids and GPU indices per node; every model key (nodes, allowed_models, offers) in the
         catalog; ssh settings when source is "ssh", replay_file when source is "replay"."""
-        return self  # not written yet: accepts everything
+        ids = [node.id for node in self.nodes]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"duplicate node ids in {ids}")
+        for node in self.nodes:
+            indices = [gpu.index for gpu in node.gpus]
+            if len(indices) != len(set(indices)):
+                raise ValueError(f"node {node.id}: duplicate GPU indices in {indices}")
+            if node.source == "ssh" and node.ssh is None:
+                raise ValueError(f"node {node.id}: source ssh needs ssh settings")
+            if node.source == "replay" and node.replay_file is None:
+                raise ValueError(f"node {node.id}: source replay needs replay_file")
+        models = [gpu.model for node in self.nodes for gpu in node.gpus]
+        for provider in self.cloud.providers.values():
+            models += provider.allowed_models + [offer.model for offer in provider.offers]
+        if unknown := set(models) - self.gpu_models.keys():
+            raise ValueError(f"GPU models missing from gpu_models: {sorted(unknown)}")
+        return self
 
 
 # --- runtime ---

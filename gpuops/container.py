@@ -14,12 +14,16 @@ from fastapi import FastAPI
 from gpuops.decisions.base import DecisionModel
 from gpuops.domain.agent import AgentLimits
 from gpuops.domain.decisions import Answerer, DecisionRoutes
-from gpuops.domain.fleet import FleetConfig
+from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.vector_store import VectorStore
 from gpuops.llm.base import LlmProvider
+from gpuops.node_agent.sources.base import TelemetrySource
+from gpuops.node_agent.sources.nvml import NvmlSource
+from gpuops.node_agent.sources.replay import ReplaySource
+from gpuops.node_agent.sources.ssh import SshSource, ssh_runner
 from gpuops.notify.base import Notifier
 
 
@@ -52,3 +56,16 @@ def build_system(
     decision_routes: DecisionRoutes | None = None,  # None: the defaults in DecisionRoutes
 ) -> System:
     raise NotImplementedError
+
+
+def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> TelemetrySource:
+    """The source a node agent samples, picked by the node's `source` in fleet.yaml."""
+    match node.source:
+        case "nvml":
+            return NvmlSource(node.id, clock)
+        case "ssh":
+            assert node.ssh is not None  # FleetConfig refuses ssh nodes without settings
+            return SshSource(node.id, clock, ssh_runner(node.ssh))
+        case "replay":
+            assert node.replay_file is not None
+            return ReplaySource(Path(node.replay_file))
