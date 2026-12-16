@@ -332,7 +332,7 @@ class ChatUser(ChatTransport):
         self._inbox.append(Incoming(chat_id=chat_id, data=button.data))
 
 
-class FakeControlPlane:
+class FakeControlPlaneApi:
     """The control plane's HTTP API for its clients: actions to approve or reject, and questions.
     `client` is what a client is given; `calls` lists every request as "METHOD /path"."""
 

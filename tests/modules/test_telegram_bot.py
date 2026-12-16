@@ -1,15 +1,15 @@
-"""The Telegram bot on its own: the chat is played by ChatUser, the control plane by FakeControlPlane.
+"""The Telegram bot on its own: the chat is played by ChatUser, the control plane by FakeControlPlaneApi.
 Tests press the buttons the bot sent, by their label, without knowing what the buttons carry."""
 
 from gpuops.domain.notifications import Notification
 from gpuops.telegram.bot import TelegramBot
 from gpuops.telegram.transport import Button
-from tests.fakes import ChatUser, FakeControlPlane
+from tests.fakes import ChatUser, FakeControlPlaneApi
 
 ADMIN, STRANGER = 1001, 666
 
 
-def make(plane: FakeControlPlane) -> tuple[TelegramBot, ChatUser]:
+def make(plane: FakeControlPlaneApi) -> tuple[TelegramBot, ChatUser]:
     user = ChatUser()
     return TelegramBot(user, plane.client, ADMIN), user
 
@@ -24,7 +24,7 @@ def replies(user: ChatUser, since: int) -> list[str]:
 
 
 def test_a_notification_reaches_the_admin_chat_with_its_title_and_text() -> None:
-    bot, user = make(FakeControlPlane())
+    bot, user = make(FakeControlPlaneApi())
 
     bot.notify(Notification(severity="warning", title="GPU hot", text="workstation GPU 0 is at 91 C"))
 
@@ -35,7 +35,7 @@ def test_a_notification_reaches_the_admin_chat_with_its_title_and_text() -> None
 
 
 def test_each_pending_action_gets_approve_and_reject_buttons() -> None:
-    bot, user = make(FakeControlPlane())
+    bot, user = make(FakeControlPlaneApi())
 
     bot.notify(Notification(severity="info", title="Approval needed", text="two proposals", action_ids=["a1", "a2"]))
 
@@ -44,7 +44,7 @@ def test_each_pending_action_gets_approve_and_reject_buttons() -> None:
 
 
 def test_pressing_approve_approves_that_action_once_and_says_so() -> None:
-    plane = FakeControlPlane(pending=["a1", "a2"])
+    plane = FakeControlPlaneApi(pending=["a1", "a2"])
     bot, user = make(plane)
     bot.notify(Notification(severity="info", title="Approval needed", text="x", action_ids=["a1", "a2"]))
     before = len(user.sent)
@@ -63,7 +63,7 @@ def test_pressing_approve_approves_that_action_once_and_says_so() -> None:
 
 
 def test_pressing_reject_rejects_that_action() -> None:
-    plane = FakeControlPlane(pending=["a1"])
+    plane = FakeControlPlaneApi(pending=["a1"])
     bot, user = make(plane)
     bot.notify(Notification(severity="info", title="Approval needed", text="x", action_ids=["a1"]))
 
@@ -74,7 +74,7 @@ def test_pressing_reject_rejects_that_action() -> None:
 
 
 def test_text_is_asked_to_the_agent_and_its_answer_comes_back() -> None:
-    plane = FakeControlPlane(answer="GPU 0 is idle; the queue is empty.")
+    plane = FakeControlPlaneApi(answer="GPU 0 is idle; the queue is empty.")
     bot, user = make(plane)
 
     user.says(ADMIN, "What is the fleet doing?")
@@ -86,7 +86,7 @@ def test_text_is_asked_to_the_agent_and_its_answer_comes_back() -> None:
 
 
 def test_messages_and_presses_from_another_chat_are_ignored() -> None:
-    plane = FakeControlPlane(pending=["a1"])
+    plane = FakeControlPlaneApi(pending=["a1"])
     bot, user = make(plane)
     bot.notify(Notification(severity="info", title="Approval needed", text="x", action_ids=["a1"]))
     before = len(user.sent)
@@ -100,7 +100,7 @@ def test_messages_and_presses_from_another_chat_are_ignored() -> None:
 
 
 def test_an_unreachable_control_plane_gets_a_reply_instead_of_a_crash() -> None:
-    plane = FakeControlPlane(pending=["a1"], failing=True)
+    plane = FakeControlPlaneApi(pending=["a1"], failing=True)
     bot, user = make(plane)
     bot.notify(Notification(severity="info", title="Approval needed", text="x", action_ids=["a1"]))
     before = len(user.sent)
@@ -113,7 +113,7 @@ def test_an_unreachable_control_plane_gets_a_reply_instead_of_a_crash() -> None:
 
 
 def test_polling_with_nothing_new_sends_nothing() -> None:
-    bot, user = make(FakeControlPlane())
+    bot, user = make(FakeControlPlaneApi())
 
     bot.poll()
 
