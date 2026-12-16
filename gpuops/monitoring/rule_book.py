@@ -8,7 +8,7 @@ from gpuops.storage.base import NodeStore, RuleStore
 
 
 class UnknownRule(Exception):
-    pass
+    """No rule has that id."""
 
 
 class RuleOutOfFleet(ValueError):
@@ -35,6 +35,8 @@ def builtin_rules(defaults: FleetDefaults) -> list[MonitoringRule]:
 
 
 class RuleBook:
+    """The one place rules are listed, added and deleted. `nodes` is the fleet a new rule must refer to."""
+
     def __init__(self, store: RuleStore, builtin: list[MonitoringRule], nodes: NodeStore) -> None:
         self._store = store
         self._nodes = nodes

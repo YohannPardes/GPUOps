@@ -14,6 +14,8 @@ class NtfyNotifier(Notifier):
     """Publishes to one topic. Higher severity, higher ntfy priority."""
 
     def __init__(self, topic_url: str, token: str | None = None, client: httpx.Client | None = None) -> None:
+        """topic_url, e.g. https://ntfy.sh/<topic>; token for a protected topic; client to override the default
+        one (10 s timeout)."""
         self._topic_url = topic_url
         self._token = token
         self._client = client or httpx.Client(timeout=10)

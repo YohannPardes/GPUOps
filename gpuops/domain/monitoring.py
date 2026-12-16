@@ -21,6 +21,8 @@ Comparator = Literal[">", ">=", "<", "<="]
 
 
 class Condition(BaseModel):
+    """`metric op threshold`, true on every sample of the last for_s seconds. Percentages are 0 to 100."""
+
     metric: Metric
     op: Comparator
     threshold: float
@@ -47,6 +49,8 @@ class RuleDraft(BaseModel):
 
 
 class MonitoringRule(RuleDraft):
+    """A saved rule: a draft with its id, built in (from fleet.yaml) or the user's."""
+
     id: str
     created_by: Literal["builtin", "user"]
 
