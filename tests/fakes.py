@@ -18,11 +18,12 @@ from gpuops.api.schemas import JobStatusReport, NodeOrders
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.actions import ActionProposal, ApprovalStatus
 from gpuops.domain.decisions import Decision, Question
-from gpuops.domain.fleet import Node
+from gpuops.domain.fleet import CloudOffer, GpuRequirement, Node
 from gpuops.domain.jobs import Job, JobHandle, JobStatus, RunState
 from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
 from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
+from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.llm.base import LlmProvider
 from gpuops.node_agent.control_plane import ControlPlane
@@ -114,12 +115,16 @@ class _ContractChatModel(BaseChatModel):
 
     - Structured output: answers with the first canned answer that validates against the requested schema
       (keys the schema doesn't have are dropped), or raises like a model that can't produce one.
-    - Free text with tools bound: either stops at once, or keeps asking for a tool forever.
+    - Free text with tools bound: plays its script of tool calls (if any), then either stops, or keeps asking for
+      a tool forever. Each free-text reply reports tokens_per_call tokens of usage.
     """
 
     answers: list[dict[str, Any]]
     keeps_calling_tools: bool
     counter: _Counter
+    script: list[tuple[str, dict[str, Any]]] = []
+    tokens_per_call: int = 0
+    played: _Counter  # script steps played, shared with the copies bind_tools makes
     tool_names: list[str] = []
 
     @property
@@ -130,10 +135,17 @@ class _ContractChatModel(BaseChatModel):
         self, messages: list[BaseMessage], stop: Any = None, run_manager: Any = None, **kw: Any
     ) -> ChatResult:
         self.counter.value += 1
-        if self.keeps_calling_tools and self.tool_names:
-            message = AIMessage(content="", tool_calls=[{"name": self.tool_names[0], "args": {}, "id": "call"}])
+        step = self.played.value
+        self.played.value += 1
+        if step < len(self.script):
+            name, args = self.script[step]
+            message = AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"call-{step}"}])
+        elif self.keeps_calling_tools and self.tool_names:
+            message = AIMessage(content="", tool_calls=[{"name": self.tool_names[0], "args": {}, "id": f"call-{step}"}])
         else:
             message = AIMessage(content="I can't tell.")
+        n = self.tokens_per_call
+        message.usage_metadata = {"input_tokens": n, "output_tokens": 0, "total_tokens": n}
         return ChatResult(generations=[ChatGeneration(message=message)])
 
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "_ContractChatModel":
@@ -159,12 +171,24 @@ class _ContractChatModel(BaseChatModel):
 
 class FakeLlm(LlmProvider):
     """An LLM for contract tests. `answers` are what it says when asked for structured output.
-    With keeps_calling_tools it never concludes, to exercise the agent's budget. `calls` counts every call."""
+    With keeps_calling_tools it never concludes, to exercise the agent's budget. `calls` counts every call.
+    Module tests may also give a script of (tool name, args) calls it makes first, and the tokens each reply uses."""
 
-    def __init__(self, answers: list[dict[str, Any]] | None = None, keeps_calling_tools: bool = False) -> None:
+    def __init__(
+        self,
+        answers: list[dict[str, Any]] | None = None,
+        keeps_calling_tools: bool = False,
+        script: list[tuple[str, dict[str, Any]]] | None = None,
+        tokens_per_call: int = 0,
+    ) -> None:
         self._counter = _Counter()
         self._model = _ContractChatModel(
-            answers=answers or [], keeps_calling_tools=keeps_calling_tools, counter=self._counter
+            answers=answers or [],
+            keeps_calling_tools=keeps_calling_tools,
+            counter=self._counter,
+            script=script or [],
+            tokens_per_call=tokens_per_call,
+            played=_Counter(),
         )
 
     @property
@@ -199,8 +223,8 @@ class UnavailableDecisions(DecisionModel):
 
 
 class InMemoryJobStore(JobStore):
-    def __init__(self) -> None:
-        self._jobs: dict[str, Job] = {}
+    def __init__(self, *jobs: Job) -> None:
+        self._jobs = {job.id: job for job in jobs}
 
     def save(self, job: Job) -> None:
         self._jobs[job.id] = job
@@ -297,8 +321,8 @@ class InMemoryActionStore(ActionStore):
 
 
 class InMemoryNodeStore(NodeStore):
-    def __init__(self) -> None:
-        self._items: dict[str, Node] = {}
+    def __init__(self, *nodes: Node) -> None:
+        self._items = {node.id: node for node in nodes}
 
     def upsert(self, node: Node) -> None:
         self._items[node.id] = node
@@ -374,3 +398,58 @@ class FakeControlPlaneApi:
             "idempotency_key": action_id,
             "created_at": "2026-12-14T09:00:00+00:00",
         }
+
+
+class CannedMetrics(MetricsStore):
+    """Answers every read with the same canned data, whatever the time range."""
+
+    def __init__(
+        self,
+        latest: TelemetryBatch | None = None,
+        gpu: list[GpuPoint] | None = None,
+        system: list[SystemPoint] | None = None,
+    ) -> None:
+        self._latest, self._gpu, self._system = latest, gpu or [], system or []
+
+    def insert(self, batch: TelemetryBatch) -> None:
+        self._latest = batch
+
+    def latest(self, node_id: str) -> TelemetryBatch | None:
+        return self._latest if self._latest and self._latest.node_id == node_id else None
+
+    def recent(self, node_id: str, since: datetime) -> list[TelemetryBatch]:
+        latest = self.latest(node_id)
+        return [latest] if latest else []
+
+    def gpu_history(
+        self, node_id: str, gpu_index: int, since: datetime, until: datetime, step_s: int
+    ) -> list[GpuPoint]:
+        return self._gpu
+
+    def system_history(self, node_id: str, since: datetime, until: datetime, step_s: int) -> list[SystemPoint]:
+        return self._system
+
+    def prune(self, before: datetime) -> int:
+        return 0
+
+
+class CannedCloud(CloudProvider):
+    """Lists the same offers for any requirement; renting is not needed by the tests that use it."""
+
+    def __init__(self, name: str, offers: list[CloudOffer]) -> None:
+        self.name, self._offers = name, offers
+
+    def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
+        return [o for o in self._offers if o.gpus >= requirement.gpus]
+
+    def provision(self, offer: CloudOffer) -> Node:
+        raise NotImplementedError("not needed by these tests")
+
+    def nodes(self) -> list[Node]:
+        return []
+
+    def stop(self, node_id: str) -> None:
+        raise KeyError(node_id)
+
+    def terminate(self, node_id: str) -> None:
+        raise KeyError(node_id)

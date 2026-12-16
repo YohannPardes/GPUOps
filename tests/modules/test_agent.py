@@ -1,0 +1,252 @@
+"""The agent module end to end, through its public interface: the four abilities on a small backend and a FakeLlm.
+The model's claims are never trusted: ids, evidence, sources and proposals come from what really happened."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from gpuops.agent.agent import Agent, AgentUnavailable, DraftRefused
+from gpuops.agent.loop import TokenLedger
+from gpuops.domain.agent import AgentLimits, Budget
+from gpuops.domain.monitoring import Anomaly
+from tests.fakes import FakeClock, FakeLlm
+from tests.modules.agent_backend import FAILED, NOW, RecordingProposals, make_backend
+
+SMALL = Budget(max_tool_calls=2, timeout_s=30, max_tokens=50_000)
+LARGE = Budget(max_tool_calls=6, timeout_s=30, max_tokens=50_000)
+LIMITS = AgentLimits(
+    incident={"info": SMALL, "warning": SMALL, "critical": LARGE},
+    question=SMALL,
+    drafting=SMALL,
+    daily_tokens=1_000_000,
+)
+HOT = Anomaly(
+    rule_id="gpu-hot",
+    node_id="workstation",
+    gpu_index=0,
+    severity="info",
+    started_at=NOW,
+    message="GPU 0 above 85 °C for 60 s",
+)
+
+REPORT: dict[str, Any] = {
+    "incident_id": "chosen-by-the-model",
+    "node_id": "workstation",
+    "gpu_index": 0,
+    "category": "cuda_oom",
+    "severity": "critical",
+    "symptoms": ["training exited with CUDA out of memory"],
+    "hypotheses": ["the job needs more VRAM than is free"],
+    "probable_root_cause": "the job needs more VRAM than is free",
+    "evidence": [
+        {"source": "get_job_logs", "observation": "CUDA out of memory"},
+        {"source": "a_tool_never_called", "observation": "made up"},
+    ],
+    "knowledge_sources": ["rb-dataloader", "a-document-never-retrieved"],
+    "confidence": "high",
+    "insufficient_evidence": False,
+    "action_ids": ["an-action-nobody-filed"],
+}
+ANSWER: dict[str, Any] = {
+    "answer": "Your GPU waits for data: 23% busy while the CPU is at 97%.",
+    "evidence": [{"source": "get_fleet_status", "observation": "GPU 23%, CPU 97%"}],
+    "knowledge_sources": [],
+    "confidence": "medium",
+    "insufficient_evidence": False,
+    "related_incident_id": "chosen-by-the-model",
+}
+SLOW_TRAINING = REPORT | {
+    "category": "cpu_bottleneck",
+    "severity": "warning",
+    "evidence": [{"source": "get_fleet_status", "observation": "GPU 23%, CPU 97%"}],
+    "knowledge_sources": [],
+}
+RULE = {
+    "name": "hot GPU",
+    "conditions": [{"metric": "gpu_temperature_c", "op": ">", "threshold": 85, "for_s": 60}],
+    "severity": "warning",
+    "action": "notify",
+}
+JOB = {"name": "wav2vec2", "command": ["python", "train.py"], "estimated_vram_gb": 22, "importance": 3}
+
+
+def make_agent(llm: FakeLlm, ledger: TokenLedger | None = None) -> tuple[Agent, RecordingProposals]:
+    clock, proposals = FakeClock(NOW), RecordingProposals()
+    return Agent(llm, make_backend(proposals, clock), LIMITS, clock, ledger), proposals
+
+
+# --- investigation ---
+
+
+def test_an_investigation_keeps_only_what_really_happened() -> None:
+    llm = FakeLlm(
+        answers=[REPORT], script=[("get_job_logs", {"job_id": FAILED.id}), ("search_knowledge", {"query": "x"})]
+    )
+    agent, _ = make_agent(llm)
+
+    report = agent.investigate(FAILED)
+
+    assert report.incident_id != "chosen-by-the-model"  # the backend assigns ids
+    assert report.created_at == NOW
+    assert [e.source for e in report.evidence] == ["get_job_logs"]
+    assert report.knowledge_sources == ["rb-dataloader"]
+    assert report.action_ids == []
+    assert report.confidence == "high"  # what's left still supports it
+
+
+def test_proposals_filed_during_an_investigation_are_linked_both_ways() -> None:
+    llm = FakeLlm(answers=[REPORT], script=[("cancel_job", {"job_id": FAILED.id, "reason": "it keeps failing"})])
+    agent, proposals = make_agent(llm)
+
+    report = agent.investigate(FAILED)
+
+    [proposal] = proposals.filed
+    assert report.action_ids == [proposal.id]
+    assert proposal.incident_id == report.incident_id
+
+
+def test_each_investigation_gets_its_own_id() -> None:
+    agent, _ = make_agent(FakeLlm(answers=[REPORT]))
+
+    assert agent.investigate(FAILED).incident_id != agent.investigate(FAILED).incident_id
+
+
+@pytest.mark.parametrize(("about", "budget"), [(HOT, SMALL), (FAILED, LARGE)])
+def test_an_investigation_that_never_concludes_stays_within_its_budget(about: Anomaly | Any, budget: Budget) -> None:
+    llm = FakeLlm(keeps_calling_tools=True)
+    agent, _ = make_agent(llm)
+
+    report = agent.investigate(about)
+
+    assert report.insufficient_evidence is True
+    assert report.confidence == "low"
+    assert llm.calls <= budget.max_tool_calls + 1
+
+
+def test_an_anomaly_without_a_conclusion_still_gets_a_report_about_it() -> None:
+    agent, _ = make_agent(FakeLlm())
+
+    report = agent.investigate(HOT)
+
+    assert (report.node_id, report.gpu_index, report.severity) == ("workstation", 0, "info")
+    assert report.insufficient_evidence is True
+
+
+def test_a_failed_job_without_a_conclusion_still_gets_a_report_about_it() -> None:
+    agent, _ = make_agent(FakeLlm())
+
+    report = agent.investigate(FAILED)
+
+    assert report.node_id == "workstation"
+    assert report.insufficient_evidence is True
+
+
+# --- questions ---
+
+
+def test_a_question_gets_a_grounded_answer_and_no_incident_when_nothing_is_wrong() -> None:
+    llm = FakeLlm(answers=[{"answer": ANSWER, "incident": None}], script=[("get_fleet_status", {})])
+    agent, _ = make_agent(llm)
+
+    answer, incident = agent.answer("Why is my training slow?", node_id="workstation")
+
+    assert answer.answer == ANSWER["answer"]
+    assert answer.insufficient_evidence is False
+    assert answer.related_incident_id is None
+    assert incident is None
+
+
+def test_a_question_that_uncovers_a_problem_files_a_linked_incident() -> None:
+    llm = FakeLlm(answers=[{"answer": ANSWER, "incident": SLOW_TRAINING}], script=[("get_fleet_status", {})])
+    agent, _ = make_agent(llm)
+
+    answer, incident = agent.answer("Why is my training slow?")
+
+    assert incident is not None
+    assert incident.incident_id != "chosen-by-the-model"
+    assert answer.related_incident_id == incident.incident_id
+
+
+def test_a_problem_the_evidence_does_not_support_is_not_filed() -> None:
+    llm = FakeLlm(answers=[{"answer": ANSWER, "incident": REPORT}], script=[("get_fleet_status", {})])
+    agent, _ = make_agent(llm)  # REPORT's only real-looking evidence is from a tool this run never called
+
+    answer, incident = agent.answer("Why is my training slow?")
+
+    assert incident is None
+    assert answer.related_incident_id is None
+
+
+def test_a_question_the_agent_cannot_settle_says_so() -> None:
+    llm = FakeLlm(keeps_calling_tools=True)
+    agent, _ = make_agent(llm)
+
+    answer, incident = agent.answer("Why is my training slow?")
+
+    assert answer.insufficient_evidence is True
+    assert answer.confidence == "low"
+    assert incident is None
+    assert llm.calls <= SMALL.max_tool_calls + 1
+
+
+# --- drafts ---
+
+
+def test_a_rule_is_drafted_from_plain_language() -> None:
+    agent, _ = make_agent(FakeLlm(answers=[RULE]))
+
+    rule = agent.draft_rule("tell me when the GPU is above 85 °C for a minute")
+
+    assert rule.conditions[0].threshold == 85
+
+
+def test_a_job_is_drafted_from_plain_language() -> None:
+    agent, proposals = make_agent(FakeLlm(answers=[JOB]))
+
+    spec = agent.draft_job("run wav2vec2 tonight, about 22 GB, importance 3")
+
+    assert (spec.estimated_vram_gb, spec.importance) == (22, 3)
+    assert proposals.filed == []  # a draft is only a draft
+
+
+@pytest.mark.parametrize(
+    ("draft", "answer"),
+    [("draft_rule", RULE | {"conditions": []}), ("draft_job", JOB | {"estimated_vram_gb": -5, "importance": 9})],
+)
+def test_a_draft_that_does_not_validate_is_refused(draft: str, answer: dict[str, Any]) -> None:
+    agent, _ = make_agent(FakeLlm(answers=[answer]))
+
+    with pytest.raises(DraftRefused):
+        getattr(agent, draft)("anything")
+
+
+# --- the daily cap ---
+
+
+def spent_ledger() -> TokenLedger:
+    ledger = TokenLedger(100, FakeClock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC)))
+    ledger.spend(100)
+    return ledger
+
+
+def test_past_the_daily_cap_investigations_and_questions_do_not_call_the_llm() -> None:
+    llm = FakeLlm(answers=[REPORT])
+    agent, _ = make_agent(llm, spent_ledger())
+
+    report = agent.investigate(FAILED)
+    answer, _ = agent.answer("Why is my training slow?")
+
+    assert report.insufficient_evidence is True
+    assert answer.insufficient_evidence is True
+    assert llm.calls == 0
+
+
+@pytest.mark.parametrize("draft", ["draft_rule", "draft_job"])
+def test_past_the_daily_cap_drafts_are_unavailable(draft: str) -> None:
+    llm = FakeLlm(answers=[RULE, JOB])
+    agent, _ = make_agent(llm, spent_ledger())
+
+    with pytest.raises(AgentUnavailable):
+        getattr(agent, draft)("anything")
+    assert llm.calls == 0

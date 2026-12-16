@@ -4,7 +4,7 @@ Production uses build_system with real implementations chosen from config; tests
 Background loops call System.tick on a timer; tests call it directly so every run is deterministic.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -69,3 +69,9 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
         case "replay":
             assert node.replay_file is not None
             return ReplaySource(Path(node.replay_file))
+
+
+def llm_from_env(env: Mapping[str, str]) -> LlmProvider:
+    """LLM_PROVIDER picks the chat model: "ollama" (OLLAMA_URL, OLLAMA_MODEL) or "hosted" (LLM_MODEL, LLM_API_KEY,
+    optional LLM_BASE_URL for any OpenAI-compatible API). Hosted is the default. ValueError for anything else."""
+    raise NotImplementedError
