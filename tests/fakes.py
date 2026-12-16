@@ -14,7 +14,9 @@ from pydantic import BaseModel, ValidationError
 
 from gpuops.api.schemas import JobStatusReport, NodeOrders
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
+from gpuops.domain.actions import ActionProposal, ApprovalStatus
 from gpuops.domain.decisions import Decision, Question
+from gpuops.domain.fleet import Node
 from gpuops.domain.jobs import Job, JobHandle, JobStatus, RunState
 from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
@@ -25,7 +27,7 @@ from gpuops.node_agent.control_plane import ControlPlane
 from gpuops.node_agent.executors.base import JobExecutor
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.notify.base import NotificationFailed, Notifier
-from gpuops.storage.base import JobStore, MetricsStore, RuleStore
+from gpuops.storage.base import ActionStore, JobStore, MetricsStore, NodeStore, RuleStore
 from gpuops_job import JobState
 
 
@@ -272,3 +274,34 @@ class ListSource(TelemetrySource):
 
     def close(self) -> None:
         pass
+
+
+class InMemoryActionStore(ActionStore):
+    def __init__(self) -> None:
+        self._items: dict[str, ActionProposal] = {}
+
+    def save(self, proposal: ActionProposal) -> None:
+        self._items[proposal.id] = proposal
+
+    def get(self, proposal_id: str) -> ActionProposal | None:
+        return self._items.get(proposal_id)
+
+    def find_by_key(self, idempotency_key: str) -> ActionProposal | None:
+        return next((p for p in self._items.values() if p.idempotency_key == idempotency_key), None)
+
+    def list(self, statuses: list[ApprovalStatus] | None = None) -> list[ActionProposal]:
+        return [p for p in self._items.values() if statuses is None or p.status in statuses]
+
+
+class InMemoryNodeStore(NodeStore):
+    def __init__(self) -> None:
+        self._items: dict[str, Node] = {}
+
+    def upsert(self, node: Node) -> None:
+        self._items[node.id] = node
+
+    def get(self, node_id: str) -> Node | None:
+        return self._items.get(node_id)
+
+    def list(self) -> list[Node]:
+        return list(self._items.values())
