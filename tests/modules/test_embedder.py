@@ -1,27 +1,89 @@
+"""Contract tests: one suite written against Embedder, run once per implementation,
+then the OpenAI-compatible adapter's own HTTP behaviour (batching, retries, backend failures)."""
+
+import hashlib
 import json
+import os
 from collections.abc import Callable
 
 import httpx
 import pytest
 
+from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.openai_embedder import EmbeddingError, OpenAICompatEmbedder
+from tests.fakes import HashEmbedder
 
 DIM = 4
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
-def make_embedder(handler: Handler, batch_size: int = 32) -> OpenAICompatEmbedder:
-    """An embedder whose HTTP calls go to `handler` instead of the network."""
+def make_embedder(
+    handler: Handler, batch_size: int = 32, max_retries: int = 0, sleeps: list[float] | None = None
+) -> OpenAICompatEmbedder:
+    """An embedder whose HTTP calls go to `handler` instead of the network, and whose waits are only recorded."""
     return OpenAICompatEmbedder(
         base_url="http://test/v1",
         model="m",
         dimension=DIM,
         batch_size=batch_size,
-        max_retries=0,
+        max_retries=max_retries,
         api_key="k",
         transport=httpx.MockTransport(handler),
+        sleep=(sleeps if sleeps is not None else []).append,
     )
+
+
+def text_vectors(request: httpx.Request) -> httpx.Response:
+    """A server whose vector depends on the text only, like a real model."""
+    texts = json.loads(request.content)["input"]
+    data = [
+        {"index": i, "embedding": [float(b) for b in hashlib.md5(t.encode()).digest()[:DIM]]}
+        for i, t in enumerate(texts)
+    ]
+    return httpx.Response(200, json={"data": data})
+
+
+def server_embedder() -> OpenAICompatEmbedder:
+    """A real embedding server, e.g. Ollama: EMBEDDINGS_URL=http://localhost:11434/v1 EMBEDDINGS_MODEL=nomic-embed-text
+    EMBEDDINGS_DIMENSION=768."""
+    url = os.environ.get("EMBEDDINGS_URL")
+    if not url:
+        pytest.skip("EMBEDDINGS_URL is not set")
+    model, dimension = os.environ["EMBEDDINGS_MODEL"], int(os.environ["EMBEDDINGS_DIMENSION"])
+    return OpenAICompatEmbedder(
+        url, model, dimension, batch_size=2, api_key=os.environ.get("EMBEDDINGS_API_KEY", "EMPTY")
+    )
+
+
+@pytest.fixture(params=["hash", "openai-compat", pytest.param("openai-compat-server", marks=pytest.mark.integration)])
+def embedder(request: pytest.FixtureRequest) -> Embedder:
+    if request.param == "hash":
+        return HashEmbedder()
+    if request.param == "openai-compat":
+        return make_embedder(text_vectors, batch_size=2)
+    return server_embedder()
+
+
+def test_one_vector_per_text_in_order_each_of_the_dimension(embedder: Embedder) -> None:
+    texts = ["disk full", "certificate expiry", "high latency"]
+
+    vectors = embedder.embed(texts)
+
+    assert len(vectors) == 3
+    assert all(len(v) == embedder.dimension for v in vectors)
+    # batching does not change a text's vector (up to a real model's float noise)
+    assert all(v == pytest.approx(embedder.embed([t])[0], abs=1e-3) for v, t in zip(vectors, texts, strict=True))
+
+
+def test_no_texts_give_no_vectors(embedder: Embedder) -> None:
+    assert embedder.embed([]) == []
+
+
+@pytest.mark.parametrize("blank", ["", "  \n"])
+def test_a_blank_text_is_refused(embedder: Embedder, blank: str) -> None:
+    with pytest.raises(ValueError):
+        embedder.embed(["disk full", blank])
 
 
 def vectors_by_index(request: httpx.Request) -> httpx.Response:
@@ -55,11 +117,6 @@ def test_no_texts_make_no_request() -> None:
     assert make_embedder(handler).embed([]) == []
 
 
-def test_blank_text_is_refused() -> None:
-    with pytest.raises(ValueError):
-        make_embedder(vectors_by_index).embed(["disk full", "  "])
-
-
 def _raise_connect_error(request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("refused", request=request)
 
@@ -78,3 +135,41 @@ def _raise_connect_error(request: httpx.Request) -> httpx.Response:
 def test_backend_failures_raise_embedding_error(handler: Handler) -> None:
     with pytest.raises(EmbeddingError):
         make_embedder(handler).embed(["disk full"])
+
+
+def test_a_busy_or_failing_server_is_retried_with_growing_waits() -> None:
+    # Ollama answers 503 while it loads the model; hosted APIs answer 429 when rate-limited
+    answers = iter([httpx.Response(503), httpx.Response(429)])
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return next(answers, None) or vectors_by_index(request)
+
+    vectors = make_embedder(handler, max_retries=2, sleeps=sleeps).embed(["disk full"])
+
+    assert len(vectors) == 1
+    assert len(sleeps) == 2 and sleeps[0] < sleeps[1]
+
+
+def test_retries_stop_after_max_retries() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(503)
+
+    with pytest.raises(EmbeddingError):
+        make_embedder(handler, max_retries=2).embed(["disk full"])
+    assert len(requests) == 3
+
+
+def test_a_client_error_is_not_retried() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(400)
+
+    with pytest.raises(EmbeddingError):
+        make_embedder(handler, max_retries=2).embed(["disk full"])
+    assert len(requests) == 1

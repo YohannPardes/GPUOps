@@ -401,3 +401,41 @@ def test_oversized_command_is_split_without_loss() -> None:
 @pytest.mark.parametrize("code", ["", "   \n\n  "])
 def test_empty_code_block_gives_no_chunk(code: str) -> None:
     assert _chunk(_doc(Element("code", code))) == []
+
+
+def test_a_heading_path_too_long_for_the_limit_is_shortened_not_the_text() -> None:
+    # the prefix alone would fill the limit: the text must still come out whole, not cut into letters
+    doc = _doc(
+        Element("heading", "RB-900: A very long runbook title that goes on", level=0),
+        Element("heading", "4. A long section name as well", level=1),
+        Element("heading", "4.2 And a long subsection name", level=2),
+        Element("paragraph", "Do the thing now."),
+    )
+
+    [chunk] = _chunk(doc, max_chars=60)
+
+    assert chunk.text.endswith("\n\nDo the thing now.")
+    assert chunk.heading_path == (
+        "RB-900: A very long runbook title that goes on",
+        "4. A long section name as well",
+        "4.2 And a long subsection name",
+    )
+
+
+def test_an_empty_title_gives_no_blank_prefix_and_no_blank_chunk() -> None:
+    doc = Document(_meta(""), (Element("paragraph", "aaaaaaaaa          bbbbbbbbb"),))
+
+    chunks = _chunk(doc, max_chars=10)
+
+    assert all(not c.text[0].isspace() for c in chunks)
+    assert "".join(c.text for c in chunks).replace(" ", "") == "aaaaaaaaabbbbbbbbb"
+
+
+def test_repeated_text_in_a_section_gets_distinct_ids() -> None:
+    step = "Restart the pod and wait."
+    doc = _doc(Element("paragraph", step), Element("paragraph", "Check the logs."), Element("paragraph", step))
+
+    chunks = _chunk(doc, max_chars=40)
+
+    assert [_text(c) for c in chunks] == [step, "Check the logs.", step]
+    assert len({c.id for c in chunks}) == 3

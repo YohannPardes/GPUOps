@@ -1,3 +1,6 @@
+import time
+from collections.abc import Callable
+
 import httpx
 
 from gpuops.knowledge.embedder import Embedder
@@ -5,6 +8,10 @@ from gpuops.knowledge.embedder import Embedder
 
 class EmbeddingError(Exception):
     """The embedding backend failed (unreachable, error response, malformed output)."""
+
+
+# Worth another try: rate-limited, or the server is busy or still loading the model (Ollama answers 503).
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
 
 
 class OpenAICompatEmbedder(Embedder):
@@ -20,15 +27,18 @@ class OpenAICompatEmbedder(Embedder):
         max_retries: int = 2,
         api_key: str = "EMPTY",
         transport: httpx.BaseTransport | None = None,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.model = model
         self.dimension = dimension
         self.batch_size = batch_size
+        self.max_retries = max_retries
+        self._sleep = sleep
         self._client = httpx.Client(
             base_url=base_url,
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout,
-            # retries only cover connection failures (server down, refused), not 5xx responses
+            # the transport retries connection failures (server down, refused); _post retries busy answers
             transport=transport or httpx.HTTPTransport(retries=max_retries),
         )
 
@@ -42,8 +52,7 @@ class OpenAICompatEmbedder(Embedder):
 
     def _embed_batch(self, texts: list[str]) -> list[list[float]]:
         try:
-            response = self._client.post("/embeddings", json={"model": self.model, "input": texts})
-            response.raise_for_status()
+            response = self._post({"model": self.model, "input": texts})
             data = sorted(response.json()["data"], key=lambda item: item["index"])
             vectors: list[list[float]] = [item["embedding"] for item in data]
         except httpx.HTTPError as exc:  # connection, timeout, 4xx/5xx
@@ -57,3 +66,12 @@ class OpenAICompatEmbedder(Embedder):
             # usually a config mismatch: the model served is not the one configured
             raise EmbeddingError(f"expected {self.dimension}-dimension vectors")
         return vectors
+
+    def _post(self, body: dict[str, object]) -> httpx.Response:
+        """POST /embeddings, retrying a busy server up to max_retries times with doubling waits (0.5 s, 1 s, ...)."""
+        for attempt in range(self.max_retries + 1):
+            response = self._client.post("/embeddings", json=body)
+            if response.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
+                break
+            self._sleep(0.5 * 2**attempt)
+        return response.raise_for_status()

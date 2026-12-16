@@ -1,7 +1,8 @@
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 
-from gpuops.domain.knowledge import Chunk, Hit
+from gpuops.domain.knowledge import Chunk, DocMetadata, Hit
 
 
 class VectorStore(ABC):
@@ -11,11 +12,12 @@ class VectorStore(ABC):
 
     @abstractmethod
     def search(self, vector: list[float], k: int, filters: dict[str, str] | None = None) -> list[Hit]:
-        """The k nearest chunks, best first. filters match DocMetadata fields exactly."""
+        """The k nearest chunks, best first. filters match DocMetadata fields exactly.
+        Raises ValueError when k < 1 or a filter names a field DocMetadata does not have."""
 
     @abstractmethod
-    def delete(self, doc_id: str) -> None:
-        """Remove every chunk of a document."""
+    def delete(self, doc_id: str, keep: Collection[str] = ()) -> None:
+        """Remove every chunk of a document, except the chunk ids in keep."""
 
 
 class InMemoryVectorStore(VectorStore):
@@ -31,6 +33,7 @@ class InMemoryVectorStore(VectorStore):
             self._items[chunk.id] = (chunk, vector)
 
     def search(self, vector: list[float], k: int, filters: dict[str, str] | None = None) -> list[Hit]:
+        check_search(k, filters)
         hits = [
             Hit(chunk=chunk, score=_cosine(vector, stored))
             for chunk, stored in self._items.values()
@@ -38,8 +41,19 @@ class InMemoryVectorStore(VectorStore):
         ]
         return sorted(hits, key=lambda hit: hit.score, reverse=True)[:k]
 
-    def delete(self, doc_id: str) -> None:
-        self._items = {cid: item for cid, item in self._items.items() if item[0].metadata.doc_id != doc_id}
+    def delete(self, doc_id: str, keep: Collection[str] = ()) -> None:
+        self._items = {
+            cid: item for cid, item in self._items.items() if item[0].metadata.doc_id != doc_id or cid in keep
+        }
+
+
+def check_search(k: int, filters: dict[str, str] | None) -> None:
+    """The search arguments every store refuses alike, so a caller bug fails the same way on each."""
+    if k < 1:
+        raise ValueError(f"k must be at least 1, got {k}")
+    unknown = set(filters or {}) - set(DocMetadata.model_fields)
+    if unknown:
+        raise ValueError(f"unknown filter fields: {sorted(unknown)}")
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

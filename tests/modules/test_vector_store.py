@@ -1,6 +1,9 @@
 """Contract tests: one suite written against VectorStore, run once per implementation.
-Qdrant runs in-process (":memory:"), so no server is needed."""
+Qdrant runs in-process (":memory:"), so no server is needed. The same suite runs against a real
+Qdrant server with -m integration (QDRANT_URL, default http://localhost:6333)."""
 
+import os
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -14,13 +17,27 @@ from gpuops.knowledge.vector_store import InMemoryVectorStore, VectorStore
 DIM = 8
 
 
-@pytest.fixture(params=["memory", "qdrant"])
+QDRANT_URL = os.environ.get("QDRANT_URL", "http://localhost:6333")
+
+
+def server_client() -> QdrantClient:
+    client = QdrantClient(url=QDRANT_URL, timeout=5)
+    try:
+        client.get_collections()
+    except Exception:
+        pytest.skip(f"no Qdrant server at {QDRANT_URL}")
+    return client
+
+
+@pytest.fixture(params=["memory", "qdrant", pytest.param("qdrant-server", marks=pytest.mark.integration)])
 def store(request: pytest.FixtureRequest) -> Iterator[VectorStore]:
     if request.param == "memory":
         yield InMemoryVectorStore()
         return
-    client = QdrantClient(":memory:")
-    yield QdrantVectorStore(client, collection="test", dimension=DIM)
+    client = server_client() if request.param == "qdrant-server" else QdrantClient(":memory:")
+    collection = f"test-{uuid.uuid4().hex}"  # a server keeps collections between tests
+    yield QdrantVectorStore(client, collection=collection, dimension=DIM)
+    client.delete_collection(collection)
     client.close()
 
 
@@ -78,6 +95,28 @@ def test_delete_removes_only_that_document(store: VectorStore) -> None:
     assert ids(store) == {"b1"}
 
 
+def test_delete_can_keep_some_chunks_of_the_document(store: VectorStore) -> None:
+    # how a new version replaces the old one without a moment where the document is missing
+    store.upsert([chunk("a1", "a"), chunk("a2", "a"), chunk("b1", "b")], [vec(0), vec(1), vec(2)])
+
+    store.delete("a", keep={"a2"})
+
+    assert ids(store) == {"a2", "b1"}
+
+
+def test_a_filter_on_an_unknown_field_is_refused(store: VectorStore) -> None:
+    store.upsert([chunk("a")], [vec(0)])
+
+    with pytest.raises(ValueError, match="nope"):
+        store.search(vec(0), k=1, filters={"nope": "x"})
+
+
+@pytest.mark.parametrize("k", [0, -1])
+def test_k_below_one_is_refused(store: VectorStore, k: int) -> None:
+    with pytest.raises(ValueError):
+        store.search(vec(0), k=k)
+
+
 def test_filters_match_metadata_fields_exactly(store: VectorStore) -> None:
     store.upsert(
         [chunk("r", kind="runbook"), chunk("p", kind="policy"), chunk("b", doc_id="b", kind="runbook")],
@@ -132,3 +171,16 @@ def test_qdrant_chunks_survive_a_restart(tmp_path: Path) -> None:
         "a"
     ]
     reopened.close()
+
+
+@pytest.mark.integration
+def test_qdrant_server_indexes_the_fields_it_filters_on() -> None:
+    # without payload indexes, every filtered search and every delete scans the whole collection
+    client = server_client()
+    collection = f"test-{uuid.uuid4().hex}"
+    QdrantVectorStore(client, collection=collection, dimension=DIM)
+
+    indexed = client.get_collection(collection).payload_schema
+
+    assert {"metadata.doc_id", "metadata.kind"} <= set(indexed)
+    client.delete_collection(collection)
