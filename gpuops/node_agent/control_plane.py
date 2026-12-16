@@ -27,10 +27,15 @@ class HttpControlPlane(ControlPlane):
         self._headers = {"Authorization": f"Bearer {token}"}
 
     def push_telemetry(self, batch: TelemetryBatch) -> None:
-        raise NotImplementedError
+        self._post("/api/telemetry", batch.model_dump_json())
 
     def orders(self, node_id: str) -> NodeOrders:
-        raise NotImplementedError
+        response = self._client.get(f"/api/nodes/{node_id}/assignments", headers=self._headers)
+        return NodeOrders.model_validate_json(response.raise_for_status().content)
 
     def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None:
-        raise NotImplementedError
+        self._post(f"/api/nodes/{node_id}/jobs/{job_id}/status", report.model_dump_json())
+
+    def _post(self, path: str, body: str) -> None:
+        headers = self._headers | {"Content-Type": "application/json"}
+        self._client.post(path, content=body, headers=headers).raise_for_status()
