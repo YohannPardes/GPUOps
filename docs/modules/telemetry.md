@@ -116,6 +116,4 @@ uv run pytest tests/modules/test_telemetry_sources.py tests/modules/test_fleet_c
 - The SSH source needs a Linux node with `nvidia-smi`, `free` and `/proc/stat`. A Windows GPU machine runs its own
   node agent with `source: nvml`.
 - Only compute processes are listed. Graphics-only processes are not.
-- The node agent's `step()` does not catch `TelemetryUnavailable` yet, so a failed sample also skips that poll's
-  job reports and orders.
 - No real SSH node is tested automatically. The SSH command is checked against canned output only.
