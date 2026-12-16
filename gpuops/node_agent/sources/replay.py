@@ -8,10 +8,13 @@ from gpuops.node_agent.sources.base import TelemetrySource
 
 class ReplaySource(TelemetrySource):
     def __init__(self, path: Path) -> None:
-        self._path = path
+        self._lines = iter(path.read_text().splitlines())
 
     def sample(self) -> TelemetryBatch | None:
-        raise NotImplementedError
+        for line in self._lines:
+            if line.strip():
+                return TelemetryBatch.model_validate_json(line)
+        return None
 
     def close(self) -> None:
-        raise NotImplementedError
+        pass  # the file was read whole: nothing to release
