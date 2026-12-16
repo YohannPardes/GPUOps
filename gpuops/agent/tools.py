@@ -1,16 +1,21 @@
 """The agent's tools. Read tools return facts as JSON; action tools never act, they only file an ActionProposal
 that the actions module's policy runs or holds for approval."""
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, tool
+from pydantic_core import to_jsonable_python
 
 from gpuops.agent.loop import Trace
 from gpuops.domain.actions import ActionKind, ActionProposal
-from gpuops.domain.jobs import JobSpec, Placement
+from gpuops.domain.fleet import GpuRequirement
+from gpuops.domain.jobs import JobSpec, JobStatus, Placement
+from gpuops.domain.knowledge import DocKind
+from gpuops.domain.monitoring import RuleDraft, Severity
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.storage.base import JobStore, MetricsStore, NodeStore
@@ -36,4 +41,143 @@ class Backend:
 def make_tools(backend: Backend, trace: Trace, incident_id: str | None = None) -> list[BaseTool]:
     """Every read tool and every action tool, one per ActionKind. Search hits are recorded in trace.docs_retrieved,
     filed proposals in trace.actions_filed; proposals are linked to incident_id."""
-    raise NotImplementedError
+
+    def since(minutes: float) -> tuple[datetime, datetime]:
+        now = backend.clock()
+        return now - timedelta(minutes=minutes), now
+
+    # --- read tools ---
+
+    @tool
+    def get_fleet_status() -> str:
+        """Every node with its status, when it was last seen, and its latest GPU and system readings."""
+        return _json([{"node": n, "latest": backend.metrics.latest(n.id)} for n in backend.nodes.list()])
+
+    @tool
+    def get_gpu_history(node_id: str, gpu_index: int, minutes: float = 15, step_s: int = 60) -> str:
+        """One GPU's recent history in buckets: utilization, average and peak VRAM and temperature, throttling."""
+        return _json(backend.metrics.gpu_history(node_id, gpu_index, *since(minutes), step_s))
+
+    @tool
+    def get_system_history(node_id: str, minutes: float = 15, step_s: int = 60) -> str:
+        """A node's recent CPU and RAM use in buckets, with the CPU peak."""
+        return _json(backend.metrics.system_history(node_id, *since(minutes), step_s))
+
+    @tool
+    def list_jobs(status: JobStatus | None = None, node_id: str | None = None) -> str:
+        """Jobs with their spec, status, placement, progress and checkpoints (logs: get_job_logs)."""
+        jobs = backend.jobs.list([status] if status else None)
+        on_node = [j for j in jobs if node_id is None or (j.placement and j.placement.node_id == node_id)]
+        return _json([j.model_dump(exclude={"log_tail"}) for j in on_node])
+
+    @tool
+    def get_job_logs(job_id: str, tail: int = 50) -> str:
+        """The last output lines of a job, as its node agent reported them."""
+        job = backend.jobs.get(job_id)
+        if job is None:
+            raise ValueError(f"no job {job_id}")
+        return "\n".join(job.log_tail[-tail:])
+
+    @tool
+    def get_job_profile(job_name: str) -> str:
+        """Past runs of jobs with this name: how many, how many failed, and how long the finished ones took."""
+        runs = [j for j in backend.jobs.list() if j.spec.name == job_name]
+        minutes = [(j.finished_at - j.started_at).total_seconds() / 60 for j in runs if j.started_at and j.finished_at]
+        return _json(
+            {
+                "runs": len(runs),
+                "failed": sum(j.status == "failed" for j in runs),
+                "average_minutes": sum(minutes) / len(minutes) if minutes else None,
+            }
+        )
+
+    @tool
+    def estimate_job_resources(spec: JobSpec) -> str:
+        """A dry run of placement: which GPUs could take this job now, or why not."""
+        return _json(backend.estimate(spec))
+
+    @tool
+    def search_knowledge(query: str, kind: DocKind | None = None) -> str:
+        """Runbooks, documentation and policies relevant to the query; kind="incident" searches past incidents."""
+        hits = backend.knowledge.search(query, filters={"kind": kind} if kind else None)
+        trace.docs_retrieved.update(h.chunk.metadata.doc_id for h in hits)
+        return _json([{"doc_id": h.chunk.metadata.doc_id, "text": h.chunk.text} for h in hits])
+
+    @tool
+    def get_cloud_offers(min_vram_gb: float, gpus: int = 1) -> str:
+        """Cloud machines that could be rented now, with their price per hour, cheapest first."""
+        need = GpuRequirement(min_vram_gb=min_vram_gb, gpus=gpus)
+        offers = [o for provider in backend.cloud.values() for o in provider.offers(need)]
+        return _json(sorted(offers, key=lambda o: o.cost_per_hour))
+
+    # --- action tools: each only files a proposal ---
+
+    def file(kind: ActionKind, params: dict[str, Any], reason: str) -> str:
+        proposal = backend.propose(kind, params, reason, incident_id)
+        trace.actions_filed.append(proposal.id)
+        then = "runs on its own" if proposal.permission == "auto" else "waits for a person's approval"
+        return f"Filed {kind} proposal {proposal.id}: it {then}."
+
+    @tool
+    def schedule_job(spec: JobSpec, reason: str) -> str:
+        """Propose submitting a job, e.g. retrying a failed one with an exclusive GPU."""
+        return file("schedule_job", {"spec": spec.model_dump()}, reason)
+
+    @tool
+    def cancel_job(job_id: str, reason: str) -> str:
+        """Propose stopping a job for good."""
+        return file("cancel_job", {"job_id": job_id}, reason)
+
+    @tool
+    def move_job(job_id: str, reason: str) -> str:
+        """Propose stopping a job at its next checkpoint so it resumes on other GPUs."""
+        return file("move_job", {"job_id": job_id}, reason)
+
+    @tool
+    def change_job_importance(job_id: str, importance: int, reason: str) -> str:
+        """Propose a new importance for a job, from 0 (always yields) to 5 (always wins)."""
+        return file("change_job_importance", {"job_id": job_id, "importance": importance}, reason)
+
+    @tool
+    def provision_node(provider: str, offer_id: str, reason: str) -> str:
+        """Propose renting a cloud machine from an offer of get_cloud_offers."""
+        return file("provision_node", {"provider": provider, "offer_id": offer_id}, reason)
+
+    @tool
+    def stop_node(node_id: str, reason: str) -> str:
+        """Propose stopping a rented cloud machine."""
+        return file("stop_node", {"node_id": node_id}, reason)
+
+    @tool
+    def create_monitoring_rule(rule: RuleDraft, reason: str) -> str:
+        """Propose a new monitoring rule."""
+        return file("create_monitoring_rule", {"rule": rule.model_dump()}, reason)
+
+    @tool
+    def send_notification(severity: Severity, title: str, text: str, reason: str) -> str:
+        """Propose a message to the administrator about this case: what's wrong, the fix, pending approvals."""
+        return file("send_notification", {"severity": severity, "title": title, "text": text}, reason)
+
+    return [
+        get_fleet_status,
+        get_gpu_history,
+        get_system_history,
+        list_jobs,
+        get_job_logs,
+        get_job_profile,
+        estimate_job_resources,
+        search_knowledge,
+        get_cloud_offers,
+        schedule_job,
+        cancel_job,
+        move_job,
+        change_job_importance,
+        provision_node,
+        stop_node,
+        create_monitoring_rule,
+        send_notification,
+    ]
+
+
+def _json(value: Any) -> str:
+    return json.dumps(to_jsonable_python(value))

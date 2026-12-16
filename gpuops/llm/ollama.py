@@ -1,6 +1,7 @@
 """A local model served by Ollama, e.g. on the GPU workstation over the LAN."""
 
 from langchain_core.language_models import BaseChatModel
+from langchain_ollama import ChatOllama
 
 from gpuops.llm.base import LlmProvider
 
@@ -12,4 +13,4 @@ class OllamaProvider(LlmProvider):
         self._temperature = temperature
 
     def chat_model(self) -> BaseChatModel:
-        raise NotImplementedError
+        return ChatOllama(base_url=self._base_url, model=self._model, temperature=self._temperature)

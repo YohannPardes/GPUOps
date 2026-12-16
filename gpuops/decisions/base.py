@@ -15,3 +15,13 @@ class DecisionModel(ABC):
     @abstractmethod
     def decide(self, state: dict[str, Any], questions: dict[str, Question]) -> dict[str, Decision]:
         """One Decision per question key, all in one call. Raises DecisionUnavailable."""
+
+
+def fits(question: Question, decision: Decision) -> bool:
+    """Whether the value has the question's type: a bool, one of the options, or a level index in range."""
+    value = decision.value
+    if question.type == "yes_no":
+        return isinstance(value, bool)
+    if question.type == "choice":
+        return isinstance(value, str) and value in question.options
+    return isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= len(question.levels) - 1
