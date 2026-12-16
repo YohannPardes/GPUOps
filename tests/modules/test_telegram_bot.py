@@ -1,9 +1,15 @@
 """The Telegram bot on its own: the chat is played by ChatUser, the control plane by FakeControlPlaneApi.
 Tests press the buttons the bot sent, by their label, without knowing what the buttons carry."""
 
+from collections.abc import Callable
+from threading import Event
+
+import pytest
+
 from gpuops.domain.notifications import Notification
+from gpuops.notify.base import NotificationFailed
 from gpuops.telegram.bot import TelegramBot
-from gpuops.telegram.transport import Button
+from gpuops.telegram.transport import Button, Incoming, TransportFailed
 from tests.fakes import ChatUser, FakeControlPlaneApi
 
 ADMIN, STRANGER = 1001, 666
@@ -118,3 +124,96 @@ def test_polling_with_nothing_new_sends_nothing() -> None:
     bot.poll()
 
     assert user.sent == []
+
+
+def test_a_press_on_an_action_that_no_longer_exists_gets_a_reply() -> None:
+    plane = FakeControlPlaneApi(pending=[])
+    bot, user = make(plane)
+    bot.notify(Notification(severity="info", title="Approval needed", text="x", action_ids=["gone"]))
+    before = len(user.sent)
+
+    user.presses(ADMIN, button(user, "Approve"))
+    bot.poll()
+
+    assert len(replies(user, before)) == 1
+
+
+def test_a_button_the_bot_does_not_know_gets_a_reply() -> None:
+    plane = FakeControlPlaneApi()
+    bot, user = make(plane)
+
+    user.presses(ADMIN, Button(label="Old", data="from-an-older-version"))
+    bot.poll()
+
+    assert plane.calls == []
+    assert len(replies(user, 0)) == 1
+
+
+def test_a_chat_that_is_down_is_a_failed_notification() -> None:
+    bot, user = make(FakeControlPlaneApi())
+    user.down = True
+
+    with pytest.raises(NotificationFailed):
+        bot.notify(Notification(severity="critical", title="GPU hot", text="x"))
+
+
+def test_a_reply_that_cannot_be_sent_does_not_lose_the_rest_of_what_arrived() -> None:
+    plane = FakeControlPlaneApi()
+    bot, user = make(plane)
+    user.says(ADMIN, "first?")
+    user.says(ADMIN, "second?")
+    user.down = True
+
+    bot.poll()
+
+    assert plane.questions == ["first?", "second?"]
+
+
+def test_a_slow_question_does_not_hold_up_approvals() -> None:
+    plane = FakeControlPlaneApi(pending=["a1"])
+    later: list[Callable[[], None]] = []
+    user = ChatUser()
+    bot = TelegramBot(user, plane.client, ADMIN, background=later.append)
+    bot.notify(Notification(severity="info", title="Approval needed", text="x", action_ids=["a1"]))
+    before = len(user.sent)
+
+    user.says(ADMIN, "Why is training slow?")
+    user.presses(ADMIN, button(user, "Approve"))
+    bot.poll()
+
+    assert plane.status == {"a1": "approved"}
+    assert plane.questions == []
+
+    for job in later:  # the agent finishes
+        job()
+    assert plane.questions == ["Why is training slow?"]
+    assert len(replies(user, before)) == 2
+
+
+class FlakyChat(ChatUser):
+    """Unreachable on the first receive; asks the bot to stop on the third."""
+
+    def __init__(self, stop: Event) -> None:
+        super().__init__()
+        self.receives = 0
+        self._stop = stop
+
+    def receive(self) -> list[Incoming]:
+        self.receives += 1
+        if self.receives == 1:
+            raise TransportFailed("no network")
+        if self.receives == 3:
+            self._stop.set()
+        return super().receive()
+
+
+def test_running_rides_out_an_unreachable_chat_and_stops_when_asked() -> None:
+    plane, stop = FakeControlPlaneApi(), Event()
+    chat = FlakyChat(stop)
+    bot = TelegramBot(chat, plane.client, ADMIN)
+    chat.says(ADMIN, "still there?")
+
+    bot.run(stop, retry_s=0)
+
+    assert plane.questions == ["still there?"]
+    assert chat.receives == 3
