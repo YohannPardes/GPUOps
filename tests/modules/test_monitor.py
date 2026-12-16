@@ -6,14 +6,12 @@ from typing import Any
 from gpuops.domain.fleet import FleetDefaults
 from gpuops.domain.monitoring import Condition, MonitoringRule
 from gpuops.domain.notifications import Notification
-from gpuops.monitoring.drafter import RuleDrafter
 from gpuops.monitoring.monitor import Monitor
 from gpuops.monitoring.rule_book import RuleBook, builtin_rules
 from gpuops.notify.base import NotificationFailed, Notifier
 from tests.fakes import (
     FailingNotifier,
     FakeClock,
-    FakeLlm,
     InMemoryMetricsStore,
     InMemoryNodeStore,
     InMemoryRuleStore,
@@ -35,7 +33,7 @@ class Setup:
         self.rule_store = store = InMemoryRuleStore()
         for r in user_rules:
             store.save(r)
-        rules = RuleBook(store, RuleDrafter(FakeLlm()), builtin_rules(DEFAULTS), self.nodes)
+        rules = RuleBook(store, builtin_rules(DEFAULTS), self.nodes)
         self.monitor = Monitor(
             rules, self.metrics, self.nodes, notifier or self.notifier, self.clock, DEFAULTS.heartbeat_timeout_s
         )
