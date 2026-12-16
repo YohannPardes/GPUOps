@@ -10,20 +10,29 @@ from gpuops.fleet.cloud.base import CloudProvider
 
 class CachedProvider(CloudProvider):
     def __init__(self, inner: CloudProvider, ttl_s: float, clock: Callable[[], datetime]) -> None:
-        raise NotImplementedError
+        self.name = inner.name
+        self._inner = inner
+        self._ttl_s = ttl_s
+        self._clock = clock
+        self._cache: dict[str, tuple[datetime, list[CloudOffer]]] = {}  # requirement as JSON -> (asked at, offers)
 
     def offers(self, requirement: GpuRequirement) -> list[CloudOffer]:
         """The inner provider's offers, asked again once ttl_s has passed or after a rental."""
-        raise NotImplementedError
+        key, now = requirement.model_dump_json(), self._clock()
+        hit = self._cache.get(key)
+        if hit is None or (now - hit[0]).total_seconds() > self._ttl_s:
+            hit = self._cache[key] = (now, self._inner.offers(requirement))
+        return hit[1]
 
     def provision(self, offer: CloudOffer) -> Node:
-        raise NotImplementedError
+        self._cache.clear()
+        return self._inner.provision(offer)
 
     def nodes(self) -> list[Node]:
-        raise NotImplementedError
+        return self._inner.nodes()
 
     def stop(self, node_id: str) -> None:
-        raise NotImplementedError
+        self._inner.stop(node_id)
 
     def terminate(self, node_id: str) -> None:
-        raise NotImplementedError
+        self._inner.terminate(node_id)
