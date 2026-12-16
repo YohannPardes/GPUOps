@@ -115,6 +115,7 @@ class RuleEngine:
 
     @staticmethod
     def _busy(node_id: str, gpu_index: int | None, busy_gpus: set[tuple[str, int]]) -> bool:
+        """Whether a job runs on that GPU, or on any GPU of the node for a rule only about the node."""
         if gpu_index is None:
             return any(node == node_id for node, _ in busy_gpus)
         return (node_id, gpu_index) in busy_gpus
@@ -132,6 +133,7 @@ class RuleEngine:
         return observed
 
     def _holds(self, c: Condition, batches: list[TelemetryBatch], gpu_index: int | None, now: datetime) -> float | None:
+        """The latest value if the condition held over its whole, covered window, else None."""
         if c.metric == HEARTBEAT:  # measured now, not per sample
             age = (now - batches[-1].collected_at).total_seconds() if batches else math.inf
             return age if OPS[c.op](age, c.threshold) else None

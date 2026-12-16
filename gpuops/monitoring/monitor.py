@@ -67,6 +67,7 @@ class Monitor:
         self._reach_s = reach
 
     def _read(self, node_id: str, now: datetime) -> list[TelemetryBatch]:
+        """The node's batches within the reach, oldest first: what was held plus what arrived since."""
         held = self._history.get(node_id, [])
         if held:
             last = held[-1].collected_at
@@ -83,6 +84,7 @@ class Monitor:
 
 
 def alert(anomaly: Anomaly) -> Notification:
+    """The notification for an anomaly: what fired where, since when, and the values seen."""
     seen = ", ".join(f"{metric} = {value:g}" for metric, value in anomaly.observed.items())
     return Notification(
         severity=anomaly.severity,
