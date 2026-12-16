@@ -1,7 +1,8 @@
 """The Scheduler contract: a job's whole lifecycle on the control plane, driven like a node agent would.
 Placement itself is BestFitPlacement, whose rules are in test_placement.py."""
 
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
 from itertools import count
 from typing import Any
 
@@ -401,3 +402,43 @@ def test_an_estimate_counts_the_vram_of_placed_jobs_and_stores_nothing(bench: Be
     bench.running(BIG)  # the GPU is now taken, though its measurement still says empty
     assert bench.scheduler.estimate(spec, bench.gpus, RESERVE).decision == "queue"
     assert len(bench.scheduler.jobs()) == 1
+
+
+class CopyingJobStore(InMemoryJobStore):
+    """Hands out copies, as a database does. `during_list` runs inside the next list() call, once."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.during_list: Callable[[], None] | None = None
+
+    def get(self, job_id: str) -> Job | None:
+        job = super().get(job_id)
+        return job.model_copy(deep=True) if job else None
+
+    def list(self, statuses: list[JobStatus] | None = None) -> list[Job]:
+        jobs = [j.model_copy(deep=True) for j in super().list(statuses)]
+        if hook := self.during_list:
+            self.during_list = None
+            hook()
+        return jobs
+
+
+def test_a_report_that_arrives_during_a_cycle_is_not_overwritten_by_it(bench: Bench) -> None:
+    store = CopyingJobStore()
+    ids: Iterator[int] = count(1)
+    bench.scheduler = Scheduler(store, BestFitPlacement(SCHEDULING), bench.clock, lambda: f"job-{next(ids)}")
+    low = bench.running(importance=1, checkpointable=True)
+    bench.submit(BIG, importance=3)  # the next cycle asks `low` to stop
+
+    # The node reports `low` finished from another thread while the cycle is under way.
+    reporter = threading.Thread(target=bench.report, args=(low, "succeeded"), kwargs={"exit_code": 0})
+
+    def report_meanwhile() -> None:
+        reporter.start()
+        reporter.join(timeout=0.2)  # returns at once when nothing holds the report back
+
+    store.during_list = report_meanwhile
+    bench.cycle()
+    reporter.join()
+
+    assert bench.status(low) == "succeeded"  # not brought back as "stopping"
