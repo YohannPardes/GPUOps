@@ -57,7 +57,7 @@ The bot is an **HTTP client of the control plane**: it calls the public API and 
 | `tests/modules/test_telegram_transport.py` | The `ChatTransport` contract, run against `TelegramBotApi` (with an in-process fake Telegram server) and `ChatUser`. Also the Bot API's own promises: inline keyboards, splitting, stale presses, failures, 429. |
 | `tests/modules/test_telegram_bot.py` | The bot against `ChatUser` and `FakeControlPlaneApi` (`tests/fakes.py`). Tests press buttons by their label. |
 | `tests/modules/test_notify.py` | `TelegramBot` is one of the params of the `Notifier` contract suite. |
-| `tests/e2e/test_telegram.py` | The bot from `build_bot`, against the whole system's API. Red until `build_system` is built. |
+| `tests/e2e/test_telegram.py` | The bot from `build_bot`, against the whole system's API. |
 
 ```
 uv run pytest tests/modules/test_telegram_transport.py tests/modules/test_telegram_bot.py
