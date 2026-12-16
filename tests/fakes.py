@@ -15,21 +15,21 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ValidationError
 
-from gpuops.api.schemas import JobStatusReport, NodeOrders
+from gpuops.api.schemas import Assignment, JobStatusReport, NodeOrders
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable
 from gpuops.domain.actions import ActionProposal, ApprovalStatus
 from gpuops.domain.decisions import Decision, Question
 from gpuops.domain.fleet import CloudOffer, GpuRequirement, Node
 from gpuops.domain.incidents import IncidentReport
-from gpuops.domain.jobs import Job, JobHandle, JobStatus, RunState
+from gpuops.domain.jobs import Job, JobStatus, RunState
 from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
 from gpuops.domain.telemetry import GpuPoint, SystemPoint, TelemetryBatch
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.llm.base import LlmProvider
-from gpuops.node_agent.control_plane import ControlPlane
-from gpuops.node_agent.executors.base import JobExecutor
+from gpuops.node_agent.control_plane import ControlPlane, ControlPlaneUnavailable, JobNotPlaced
+from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.storage.base import ActionStore, IncidentStore, JobStore, MetricsStore, NodeStore, RuleStore
@@ -300,8 +300,10 @@ class UnavailableDecisions(DecisionModel):
 class InMemoryJobStore(JobStore):
     def __init__(self, *jobs: Job) -> None:
         self._jobs = {job.id: job for job in jobs}
+        self.writes = 0
 
     def save(self, job: Job) -> None:
+        self.writes += 1
         self._jobs[job.id] = job
 
     def get(self, job_id: str) -> Job | None:
@@ -312,21 +314,32 @@ class InMemoryJobStore(JobStore):
 
 
 class FakeExecutor(JobExecutor):
-    """Runs nothing. The test sets what each job's process does with `finish` and `checkpoint`."""
+    """Runs nothing. The test sets what each job's process does with `finish` and `checkpoint`.
+    A command whose program is in `missing_programs` can't start."""
 
     def __init__(self) -> None:
         self.started: list[tuple[str, list[int]]] = []
         self.stop_requests: list[str] = []
+        self.killed: list[str] = []
+        self.missing_programs: set[str] = set()
         self.states: dict[str, RunState] = {}
         self.job_states: dict[str, JobState] = {}
+        self._ending: dict[str, RunState] = {}
 
-    def start(self, job: Job, gpu_indices: list[int]) -> JobHandle:
-        self.started.append((job.id, gpu_indices))
-        self.states[job.id] = "running"
-        return JobHandle(job_id=job.id, pid=len(self.started))
+    def start(self, assignment: Assignment) -> JobHandle:
+        job_id = assignment.job_id
+        if assignment.command[0] in self.missing_programs:
+            raise JobStartFailed(f"{assignment.command[0]}: not found")
+        self.started.append((job_id, assignment.gpu_indices))
+        self.states[job_id] = "running"
+        self.job_states.pop(job_id, None)
+        return JobHandle(job_id=job_id, pid=len(self.started))
 
     def status(self, handle: JobHandle) -> RunState:
-        return self.states[handle.job_id]
+        state = self.states[handle.job_id]
+        if handle.job_id in self._ending:  # it ends right after this look
+            self.states[handle.job_id] = self._ending.pop(handle.job_id)
+        return state
 
     def progress(self, handle: JobHandle) -> JobState:
         return self.job_states.get(handle.job_id, JobState())
@@ -338,10 +351,15 @@ class FakeExecutor(JobExecutor):
         self.stop_requests.append(handle.job_id)
 
     def kill(self, handle: JobHandle) -> None:
+        self.killed.append(handle.job_id)
         self.states[handle.job_id] = "failed"
 
     def finish(self, job_id: str, state: RunState) -> None:
         self.states[job_id] = state
+
+    def finish_while_looked_at(self, job_id: str, state: RunState) -> None:
+        """The process ends just after the agent next checks on it."""
+        self._ending[job_id] = state
 
     def checkpoint(self, job_id: str, progress: float, at: datetime) -> None:
         self.job_states[job_id] = JobState(progress, at)
@@ -354,14 +372,20 @@ class FakeControlPlane(ControlPlane):
         self.next_orders = NodeOrders()
         self.batches: list[TelemetryBatch] = []
         self.reports: list[tuple[str, str, JobStatusReport]] = []
+        self.not_placed: set[str] = set()  # job ids whose reports it refuses
+        self.telemetry_down = False  # telemetry pushes fail
 
     def push_telemetry(self, batch: TelemetryBatch) -> None:
+        if self.telemetry_down:
+            raise ControlPlaneUnavailable("telemetry refused")
         self.batches.append(batch)
 
     def orders(self, node_id: str) -> NodeOrders:
         return self.next_orders
 
     def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None:
+        if job_id in self.not_placed:
+            raise JobNotPlaced(job_id)
         self.reports.append((node_id, job_id, report))
 
 

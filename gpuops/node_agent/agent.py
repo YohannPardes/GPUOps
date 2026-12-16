@@ -1,11 +1,10 @@
 """The node agent: runs on a GPU machine, reports its telemetry and runs the jobs the control plane gives it."""
 
-from datetime import UTC, datetime
+from contextlib import suppress
 
-from gpuops.api.schemas import Assignment, JobStatusReport
-from gpuops.domain.jobs import Job, JobHandle, JobSpec
-from gpuops.node_agent.control_plane import ControlPlane
-from gpuops.node_agent.executors.base import JobExecutor
+from gpuops.api.schemas import JobStatusReport
+from gpuops.node_agent.control_plane import ControlPlane, ControlPlaneUnavailable, JobNotPlaced
+from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops_job import CHECKPOINTED_EXIT_CODE
 
@@ -23,28 +22,35 @@ class NodeAgent:
 
     def step(self) -> None:
         """One poll: push a telemetry sample, report the state of every job it runs (dropping finished ones),
-        then start new assignments and pass stop requests on (once each). The main loop calls it on a timer."""
+        then start new assignments and pass stop requests on (once each). The main loop calls it on a timer.
+        A job the control plane no longer places here is killed; a job that can't start is reported failed.
+        Raises ControlPlaneUnavailable when jobs can't be reported or orders fetched, so the loop backs off;
+        a lost telemetry sample alone doesn't stop the jobs' part."""
         batch = self._source.sample()
         if batch:
-            self._control.push_telemetry(batch)
-        for job_id, handle in list(self._handles.items()):
+            with suppress(ControlPlaneUnavailable):
+                self._control.push_telemetry(batch)
+        for handle in list(self._handles.values()):
             self._report(handle)
-            if self._executor.status(handle) != "running":
-                del self._handles[job_id]
-                self._stop_sent.discard(job_id)
         orders = self._control.orders(self._node_id)
         for assignment in orders.start:
-            if assignment.job_id not in self._handles:
-                self._handles[assignment.job_id] = handle = self._executor.start(
-                    _job(assignment), assignment.gpu_indices
-                )
-                self._report(handle)
+            if assignment.job_id in self._handles:
+                continue
+            try:
+                handle = self._executor.start(assignment)
+            except JobStartFailed as error:
+                self._send(assignment.job_id, JobStatusReport(status="failed", log_tail=[str(error)]))
+                continue
+            self._handles[assignment.job_id] = handle
+            self._report(handle)
         for job_id in orders.stop:
             if job_id in self._handles and job_id not in self._stop_sent:
                 self._executor.request_stop(self._handles[job_id])
                 self._stop_sent.add(job_id)
 
     def _report(self, handle: JobHandle) -> None:
+        """Report the job, and forget it once it ended. Its status is read once, so the report sent is the state
+        it is forgotten on."""
         status = self._executor.status(handle)
         state = self._executor.progress(handle)
         exit_code = {"succeeded": 0, "checkpointed": CHECKPOINTED_EXIT_CODE}.get(status)
@@ -55,10 +61,17 @@ class NodeAgent:
             progress=state.progress,
             checkpoint_at=state.checkpoint_at,
         )
-        self._control.report(self._node_id, handle.job_id, report)
+        if not self._send(handle.job_id, report):
+            self._executor.kill(handle)
+            status = "failed"
+        if status != "running":
+            del self._handles[handle.job_id]
+            self._stop_sent.discard(handle.job_id)
 
-
-def _job(assignment: Assignment) -> Job:
-    """The executor only reads a job's id and command; the rest is filled with placeholders."""
-    spec = JobSpec(name=assignment.job_id, command=assignment.command, estimated_vram_gb=1)
-    return Job(id=assignment.job_id, spec=spec, status="assigned", submitted_at=datetime.now(UTC))
+    def _send(self, job_id: str, report: JobStatusReport) -> bool:
+        """False if the control plane no longer places the job on this node."""
+        try:
+            self._control.report(self._node_id, job_id, report)
+        except JobNotPlaced:
+            return False
+        return True

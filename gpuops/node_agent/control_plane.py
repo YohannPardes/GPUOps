@@ -8,7 +8,17 @@ from gpuops.api.schemas import JobStatusReport, NodeOrders
 from gpuops.domain.telemetry import TelemetryBatch
 
 
+class JobNotPlaced(LookupError):
+    """The control plane no longer places this job on this node (it was cancelled or moved)."""
+
+
+class ControlPlaneUnavailable(ConnectionError):
+    """The control plane can't be reached or failed to answer. The caller retries later."""
+
+
 class ControlPlane(ABC):
+    """Every call raises ControlPlaneUnavailable when the control plane can't be reached or fails."""
+
     @abstractmethod
     def push_telemetry(self, batch: TelemetryBatch) -> None: ...
 
@@ -16,11 +26,12 @@ class ControlPlane(ABC):
     def orders(self, node_id: str) -> NodeOrders: ...
 
     @abstractmethod
-    def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None: ...
+    def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None:
+        """Raises JobNotPlaced if the control plane doesn't place this job on this node."""
 
 
 class HttpControlPlane(ControlPlane):
-    """The node agent routes of the API, with the collector token. Raises httpx.HTTPStatusError on an error."""
+    """The node agent routes of the API, with the collector token. The caller's client sets the timeouts."""
 
     def __init__(self, client: httpx.Client, token: str) -> None:
         self._client = client  # its base_url is the control plane's
@@ -30,12 +41,24 @@ class HttpControlPlane(ControlPlane):
         self._post("/api/telemetry", batch.model_dump_json())
 
     def orders(self, node_id: str) -> NodeOrders:
-        response = self._client.get(f"/api/nodes/{node_id}/assignments", headers=self._headers)
-        return NodeOrders.model_validate_json(response.raise_for_status().content)
+        try:
+            response = self._client.get(f"/api/nodes/{node_id}/assignments", headers=self._headers)
+            return NodeOrders.model_validate_json(response.raise_for_status().content)
+        except httpx.HTTPError as error:
+            raise ControlPlaneUnavailable(str(error)) from error
 
     def report(self, node_id: str, job_id: str, report: JobStatusReport) -> None:
-        self._post(f"/api/nodes/{node_id}/jobs/{job_id}/status", report.model_dump_json())
+        try:
+            self._post(f"/api/nodes/{node_id}/jobs/{job_id}/status", report.model_dump_json())
+        except ControlPlaneUnavailable as error:
+            cause = error.__cause__
+            if isinstance(cause, httpx.HTTPStatusError) and cause.response.status_code == httpx.codes.NOT_FOUND:
+                raise JobNotPlaced(job_id) from cause
+            raise
 
     def _post(self, path: str, body: str) -> None:
         headers = self._headers | {"Content-Type": "application/json"}
-        self._client.post(path, content=body, headers=headers).raise_for_status()
+        try:
+            self._client.post(path, content=body, headers=headers).raise_for_status()
+        except httpx.HTTPError as error:
+            raise ControlPlaneUnavailable(str(error)) from error

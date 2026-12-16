@@ -56,5 +56,18 @@ def test_outside_gpuops_the_script_still_runs_on_its_own(tmp_path: Path, monkeyp
     assert resume_dir() == tmp_path / "checkpoints"
 
 
-def test_a_missing_state_file_reads_as_empty(tmp_path: Path) -> None:
+def test_a_missing_or_unreadable_state_file_reads_as_empty(tmp_path: Path) -> None:
     assert read_state(tmp_path / "nothing.json") == JobState()
+    (tmp_path / "broken.json").write_text('{"progress": 0.')
+    assert read_state(tmp_path / "broken.json") == JobState()
+
+
+def test_a_state_file_that_cannot_be_written_does_not_stop_the_job(under_gpuops: Path) -> None:
+    (under_gpuops / "state.json").mkdir()  # stands in for a file another process holds open (Windows)
+    (under_gpuops / "stop").touch()
+    saved: list[bool] = []
+
+    with pytest.raises(SystemExit) as exit_:
+        checkpoint(save_and_stop=lambda: saved.append(True), progress=0.5)
+
+    assert (saved, exit_.value.code) == ([True], CHECKPOINTED_EXIT_CODE)

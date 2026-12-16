@@ -3,14 +3,15 @@
 import sys
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from gpuops.domain.jobs import Job, JobHandle, JobSpec, RunState
-from gpuops.node_agent.executors.base import JobExecutor
+from gpuops.api.schemas import Assignment
+from gpuops.domain.jobs import RunState
+from gpuops.node_agent.executors.base import JobExecutor, JobHandle, JobStartFailed
 from gpuops.node_agent.executors.subprocess import SubprocessExecutor
+from gpuops_job import JobState
 
 ROOT = Path(__file__).parents[2]  # so the scripts can import gpuops_job
 TIMEOUT_S = 10
@@ -36,9 +37,12 @@ def executor(request: pytest.FixtureRequest, tmp_path: Path) -> JobExecutor:
     return make(tmp_path)
 
 
-def job(script: str, job_id: str = "job-1") -> Job:
-    spec = JobSpec(name=job_id, command=[sys.executable, "-c", script], estimated_vram_gb=1)
-    return Job(id=job_id, spec=spec, status="assigned", submitted_at=datetime(2026, 12, 14, tzinfo=UTC))
+def run(executor: JobExecutor, script: str, gpu_indices: list[int] | None = None) -> JobHandle:
+    return executor.start(assignment([sys.executable, "-c", script], gpu_indices or [0]))
+
+
+def assignment(command: list[str], gpu_indices: list[int]) -> Assignment:
+    return Assignment(job_id="job-1", command=command, gpu_indices=gpu_indices)
 
 
 def wait_until(condition: Callable[[], bool]) -> None:
@@ -54,7 +58,7 @@ def finished(executor: JobExecutor, handle: JobHandle) -> RunState:
 
 
 def test_a_job_that_exits_cleanly_succeeds_and_its_output_is_kept(executor: JobExecutor) -> None:
-    handle = executor.start(job("print('epoch 1'); print('done')"), gpu_indices=[0])
+    handle = run(executor, "print('epoch 1'); print('done')")
     assert handle.job_id == "job-1"
     assert finished(executor, handle) == "succeeded"
     assert executor.logs(handle)[-2:] == ["epoch 1", "done"]
@@ -62,19 +66,19 @@ def test_a_job_that_exits_cleanly_succeeds_and_its_output_is_kept(executor: JobE
 
 
 def test_a_job_that_exits_with_an_error_fails_and_its_error_is_in_the_logs(executor: JobExecutor) -> None:
-    handle = executor.start(job("import sys; print('CUDA out of memory', file=sys.stderr); sys.exit(3)"), [0])
+    handle = run(executor, "import sys; print('CUDA out of memory', file=sys.stderr); sys.exit(3)")
     assert finished(executor, handle) == "failed"
     assert "CUDA out of memory" in executor.logs(handle)
 
 
 def test_the_job_only_sees_its_gpus(executor: JobExecutor) -> None:
-    handle = executor.start(job("import os; print(os.environ['CUDA_VISIBLE_DEVICES'])"), gpu_indices=[1, 2])
+    handle = run(executor, "import os; print(os.environ['CUDA_VISIBLE_DEVICES'])", [1, 2])
     finished(executor, handle)
     assert executor.logs(handle)[-1] == "1,2"
 
 
 def test_a_stop_request_makes_a_checkpointing_job_save_and_resume_later(executor: JobExecutor) -> None:
-    handle = executor.start(job(CHECKPOINTING), [0])
+    handle = run(executor, CHECKPOINTING)
     wait_until(lambda: executor.progress(handle).progress is not None)
     assert executor.progress(handle).checkpoint_at is not None
 
@@ -82,17 +86,45 @@ def test_a_stop_request_makes_a_checkpointing_job_save_and_resume_later(executor
     assert finished(executor, handle) == "checkpointed"
     assert "resumed from scratch" in executor.logs(handle)
 
-    again = executor.start(job(CHECKPOINTING), [0])  # same job id: same resume folder
+    again = run(executor, CHECKPOINTING)  # same job id: same resume folder
     wait_until(lambda: any(line.startswith("resumed from") for line in executor.logs(again)))
     assert "resumed from scratch" not in executor.logs(again)
     executor.kill(again)
 
 
 def test_a_job_that_never_checkpoints_ignores_a_stop_request_until_killed(executor: JobExecutor) -> None:
-    handle = executor.start(job("import time; time.sleep(30)"), [0])
+    handle = run(executor, "import time; time.sleep(30)")
     executor.request_stop(handle)
     time.sleep(0.5)
     assert executor.status(handle) == "running"
 
     executor.kill(handle)
     assert finished(executor, handle) == "failed"
+
+
+def test_a_command_that_cannot_be_launched_raises(executor: JobExecutor) -> None:
+    with pytest.raises(JobStartFailed):
+        executor.start(assignment(["no-such-program-gpuops"], [0]))
+
+
+def test_the_job_runs_in_the_node_agents_directory(
+    executor: JobExecutor, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "train.py").write_text("print('training')")
+    monkeypatch.chdir(project)
+    handle = executor.start(assignment([sys.executable, "train.py"], [0]))
+    assert finished(executor, handle) == "succeeded"
+    assert executor.logs(handle) == ["training"]
+
+
+def test_a_new_run_starts_without_what_the_last_one_recorded(executor: JobExecutor) -> None:
+    handle = run(executor, CHECKPOINTING)
+    wait_until(lambda: executor.progress(handle).progress is not None)
+    executor.request_stop(handle)
+    finished(executor, handle)
+
+    again = run(executor, "import time; time.sleep(30)")
+    assert executor.progress(again) == JobState()
+    executor.kill(again)

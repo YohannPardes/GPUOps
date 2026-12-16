@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from gpuops.api.schemas import Assignment, JobStatusReport, NodeOrders
-from gpuops.node_agent.control_plane import HttpControlPlane
+from gpuops.node_agent.control_plane import ControlPlaneUnavailable, HttpControlPlane, JobNotPlaced
 from tests.modules.samples import batch
 
 TOKEN = "secret-token"
@@ -50,6 +50,20 @@ def test_a_job_report_is_posted_to_the_jobs_status() -> None:
     assert JobStatusReport.model_validate_json(request.content) == report
 
 
-def test_an_error_status_raises() -> None:
-    with pytest.raises(httpx.HTTPStatusError):
+def test_a_report_for_a_job_not_placed_on_the_node_raises_job_not_placed() -> None:
+    with pytest.raises(JobNotPlaced):
         make([], status=404).report("ws", "j1", JobStatusReport(status="running"))
+
+
+def test_a_server_error_or_no_connection_means_unavailable() -> None:
+    with pytest.raises(ControlPlaneUnavailable):
+        make([], status=500).report("ws", "j1", JobStatusReport(status="running"))
+    with pytest.raises(ControlPlaneUnavailable):
+        make([], status=503).orders("ws")
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    down = HttpControlPlane(httpx.Client(base_url="http://control", transport=httpx.MockTransport(refuse)), TOKEN)
+    with pytest.raises(ControlPlaneUnavailable):
+        down.push_telemetry(batch("ws", datetime(2026, 12, 14, tzinfo=UTC)))
