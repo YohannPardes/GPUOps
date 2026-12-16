@@ -4,7 +4,7 @@ Production uses build_system with real implementations chosen from config; tests
 Background loops call System.tick on a timer; tests call it directly so every run is deterministic.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +20,8 @@ from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.vector_store import VectorStore
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.ollama import OllamaProvider
+from gpuops.llm.openai_compat import OpenAICompatProvider
 from gpuops.node_agent.sources.base import TelemetrySource
 from gpuops.node_agent.sources.nvml import NvmlSource
 from gpuops.node_agent.sources.replay import ReplaySource
@@ -69,3 +71,14 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
         case "replay":
             assert node.replay_file is not None
             return ReplaySource(Path(node.replay_file))
+
+
+def llm_from_env(env: Mapping[str, str]) -> LlmProvider:
+    """LLM_PROVIDER picks the chat model: "ollama" (OLLAMA_URL, OLLAMA_MODEL) or "hosted" (LLM_MODEL, LLM_API_KEY,
+    optional LLM_BASE_URL for any OpenAI-compatible API). Hosted is the default. ValueError for anything else."""
+    provider = env.get("LLM_PROVIDER", "hosted")
+    if provider == "ollama":
+        return OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"])
+    if provider == "hosted":
+        return OpenAICompatProvider(env["LLM_MODEL"], env["LLM_API_KEY"], env.get("LLM_BASE_URL"))
+    raise ValueError(f"LLM_PROVIDER must be 'ollama' or 'hosted', not {provider!r}")
