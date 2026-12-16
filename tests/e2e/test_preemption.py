@@ -101,6 +101,11 @@ def test_a_job_close_to_finishing_is_spared(make_e2e: MakeE2E) -> None:
 
     assert e2e.orders().stop == []
 
+    # control: the job was spared for being near its end, not overlooked; importance 5 ignores how close it is
+    e2e.submit(name="urgent", estimated_vram_gb=BIG, importance=5)
+    e2e.settle()
+    assert e2e.orders().stop == [job]
+
 
 def test_a_just_resumed_job_is_not_stopped_again_at_once(make_e2e: MakeE2E) -> None:
     """The system must remember when a job resumed; the other protection rules are in test_placement.py."""
@@ -113,6 +118,11 @@ def test_a_just_resumed_job_is_not_stopped_again_at_once(make_e2e: MakeE2E) -> N
     e2e.settle()
 
     assert job not in e2e.orders().stop
+
+    # control: once the protection is over, the same waiting job does stop it
+    e2e.wait(minutes=SCHEDULING.resume_protection_minutes)
+    e2e.settle()
+    assert e2e.orders().stop == [job]
 
 
 def test_a_running_job_shows_its_progress_and_time_to_next_checkpoint(make_e2e: MakeE2E) -> None:

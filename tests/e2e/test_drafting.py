@@ -31,7 +31,7 @@ def test_a_drafted_job_is_returned_for_confirmation_and_not_submitted(make_e2e: 
     assert spec.importance == 3
     assert e2e.client.get("/api/jobs").json() == []  # a draft is only a proposal
 
-    confirmed = e2e.client.post("/api/jobs", json=spec.model_dump())  # the user confirms it as is
+    confirmed = e2e.client.post("/api/jobs", json=spec.model_dump(mode="json"))  # the user confirms it as is
     assert confirmed.status_code == 201
 
 

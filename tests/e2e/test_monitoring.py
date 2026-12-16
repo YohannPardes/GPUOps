@@ -43,5 +43,5 @@ def test_a_node_that_stops_reporting_goes_offline_and_alerts_once(make_e2e: Make
     e2e.settle()  # still silent: the same problem must not alert twice
 
     assert e2e.node("workstation").status == "offline"  # type: ignore[union-attr]
-    assert len([n for n in e2e.notifier.sent if n.rule_id and n.node_id == "workstation"]) == 1
+    assert len([n for n in e2e.notifier.sent if n.severity == "critical" and n.node_id == "workstation"]) == 1
     assert e2e.llm.calls == 0

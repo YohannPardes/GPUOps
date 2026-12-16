@@ -16,6 +16,7 @@ from gpuops.domain.agent import AgentLimits
 from gpuops.domain.decisions import Answerer, DecisionRoutes
 from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
+from gpuops.domain.notifications import Notification
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.vector_store import VectorStore
@@ -27,6 +28,8 @@ from gpuops.node_agent.sources.nvml import NvmlSource
 from gpuops.node_agent.sources.replay import ReplaySource
 from gpuops.node_agent.sources.ssh import SshSource, ssh_runner
 from gpuops.notify.base import Notifier
+from gpuops.telegram.bot import Api, TelegramBot
+from gpuops.telegram.transport import ChatTransport
 
 
 @dataclass
@@ -58,6 +61,18 @@ def build_system(
     decision_routes: DecisionRoutes | None = None,  # None: the defaults in DecisionRoutes
 ) -> System:
     raise NotImplementedError
+
+
+@dataclass
+class ChatBot:
+    notify: Callable[[Notification], None]  # show a notification in the administrator's chat
+    poll: Callable[[], None]  # handle what the administrator typed or pressed since the last poll
+
+
+def build_bot(chat: ChatTransport, api: Api, admin_chat_id: int) -> ChatBot:
+    """The chat bot: a client of the control plane's API that also receives its notifications."""
+    bot = TelegramBot(chat, api, admin_chat_id)
+    return ChatBot(bot.notify, bot.poll)
 
 
 def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> TelemetrySource:

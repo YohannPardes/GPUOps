@@ -48,11 +48,14 @@ def test_a_failed_job_is_investigated_and_the_models_claims_are_checked(make_e2e
     assert NEVER_CALLED_TOOL not in [e.source for e in report.evidence]  # evidence only from what really ran
     assert NEVER_RETRIEVED_DOC not in report.knowledge_sources  # sources only from what was really retrieved
     assert NEVER_PROPOSED_ACTION not in report.action_ids  # only proposals that were really filed
+    # with the made-up evidence gone, the conclusion either rests on real evidence or says it can't
+    assert report.evidence or (report.insufficient_evidence and report.confidence == "low")
     assert {n.incident_id for n in e2e.notifier.sent if n.incident_id} == {report.incident_id}  # the admin was told
 
     # whatever the model recommends, nothing that stops work runs without approval
     assert e2e.job(embedding.id).status == "running"
-    assert all(a.status == "pending" for a in e2e.actions())
+    assert embedding.id not in e2e.orders().stop
+    assert all(a.status == "pending" for a in e2e.actions() if a.permission == "approval")
 
 
 def test_a_question_the_agent_cannot_settle_says_the_evidence_is_insufficient(make_e2e: MakeE2E) -> None:
