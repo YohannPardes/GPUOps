@@ -22,6 +22,7 @@ class KnowledgeConfig(BaseModel):
     embeddings_url: str  # any OpenAI-compatible /embeddings API, e.g. Ollama's http://host:11434/v1
     embeddings_model: str
     dimension: int = Field(gt=0)  # of the model's vectors
+    embeddings_timeout_s: float = Field(default=120, gt=0)  # per request; covers a cold Ollama loading its model
     qdrant_url: str  # ":memory:" keeps the vectors in this process
     collection: str = "gpuops"
     docling: bool = False  # PDF and DOCX through Docling, in a worker process; needs `uv sync --group docling`

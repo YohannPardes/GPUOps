@@ -170,8 +170,13 @@ def _knowledge_base(converter: DocumentConverter, embedder: Embedder, store: Vec
 
 
 def _embedder(config: KnowledgeConfig, env: Mapping[str, str]) -> Embedder:
-    key = env.get("EMBEDDINGS_API_KEY", "EMPTY")
-    return OpenAICompatEmbedder(config.embeddings_url, config.embeddings_model, config.dimension, api_key=key)
+    return OpenAICompatEmbedder(
+        config.embeddings_url,
+        config.embeddings_model,
+        config.dimension,
+        timeout=config.embeddings_timeout_s,
+        api_key=env.get("EMBEDDINGS_API_KEY"),  # left empty in .env: no key
+    )
 
 
 def _vector_store(config: KnowledgeConfig) -> VectorStore:

@@ -30,6 +30,7 @@ from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.knowledge import Chunk, DocMetadata
 from gpuops.domain.notifications import Notification
 from gpuops.fleet.config import load_fleet
+from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
 from gpuops.knowledge.vector_store import InMemoryVectorStore
 from gpuops.telegram.transport import Button
 from tests.fakes import ChatUser, FakeClock, FakeControlPlaneApi, FakeLlm, HashEmbedder, UnavailableDecisions
@@ -287,3 +288,9 @@ def test_the_chat_bot_is_there_when_its_token_and_admin_chat_are_set() -> None:
 
 def test_without_telegram_settings_there_is_no_chat_bot() -> None:
     assert build_dependencies(config(), REAL_FLEET, ENV | {"TELEGRAM_BOT_TOKEN": "123:abc"}).chat_bot is None
+
+
+def test_the_embeddings_timeout_follows_config() -> None:
+    embedder = build_dependencies(config(embeddings_timeout_s=300), FLEET, ENV).embedder
+    assert isinstance(embedder, OpenAICompatEmbedder)
+    assert embedder.timeout == 300
