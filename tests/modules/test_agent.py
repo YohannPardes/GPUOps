@@ -2,12 +2,13 @@
 The model's claims are never trusted: ids, evidence, sources and proposals come from what really happened."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
 from gpuops.agent.agent import Agent, AgentUnavailable, DraftRefused
 from gpuops.domain.agent import AgentLimits, Budget
+from gpuops.domain.incidents import IncidentCategory
 from gpuops.domain.monitoring import Anomaly
 from gpuops.llm.metering import TokenLedger
 from tests.fakes import FakeClock, FakeLlm
@@ -308,3 +309,40 @@ def test_past_the_daily_cap_drafts_are_unavailable(draft: str) -> None:
     with pytest.raises(AgentUnavailable):
         getattr(agent, draft)("anything")
     assert llm.calls == 0
+
+
+# --- what a report says ---
+
+
+def test_a_report_s_category_is_always_one_of_the_incident_categories() -> None:
+    free_text = REPORT | {"category": "GPU memory exhaustion"}
+    agent, _ = make_agent(FakeLlm(answers=[free_text], script=[("get_job_logs", {"job_id": FAILED.id})]))
+
+    assert agent.investigate(FAILED).category in get_args(IncidentCategory)
+
+
+def test_a_model_offered_the_categories_can_name_one() -> None:
+    evidence = [{"source": "get_fleet_status", "observation": "91 C"}]
+    hot = REPORT | {"category": "thermal_throttling", "evidence": evidence}
+    agent, _ = make_agent(FakeLlm(answers=[hot], script=[("get_fleet_status", {})]))
+
+    assert agent.investigate(HOT).category == "thermal_throttling"
+
+
+@pytest.mark.parametrize("about", [HOT, FAILED])
+def test_a_report_the_model_left_unplaced_is_where_its_trigger_happened(about: Anomaly | Any) -> None:
+    unplaced = REPORT | {"node_id": None, "gpu_index": None}
+    agent, _ = make_agent(FakeLlm(answers=[unplaced], script=[("get_job_logs", {"job_id": FAILED.id})]))
+
+    report = agent.investigate(about)
+
+    assert (report.node_id, report.gpu_index) == ("workstation", 0)
+
+
+def test_a_report_the_model_placed_keeps_its_place() -> None:
+    elsewhere = REPORT | {"node_id": "lab-server", "gpu_index": 1}
+    agent, _ = make_agent(FakeLlm(answers=[elsewhere], script=[("get_job_logs", {"job_id": FAILED.id})]))
+
+    report = agent.investigate(HOT)
+
+    assert (report.node_id, report.gpu_index) == ("lab-server", 1)

@@ -65,7 +65,11 @@ class Agent:
             ]
             tools = read_tools(self._backend, trace) + action_tools(self._backend, trace, incident_id)
             finding = self._loop.run(messages, tools, self._limits.incident[severity], Finding, trace)
-        return ground(self._file(finding or _unknown_finding(about, severity), incident_id), trace)
+        if finding is None:
+            finding = _unknown_finding(about, severity)
+        elif finding.node_id is None:  # left unplaced: it is where the trigger happened
+            finding = finding.model_copy(update=dict(zip(("node_id", "gpu_index"), _place(about), strict=True)))
+        return ground(self._file(finding, incident_id), trace)
 
     def answer(self, question: str, node_id: str | None = None) -> tuple[Answer, IncidentReport | None]:
         """A grounded Answer, plus a grounded IncidentReport when the model established a real problem;
@@ -124,15 +128,22 @@ def _new_incident_id() -> str:
     return f"INC-{uuid4().hex[:8]}"
 
 
+def _place(about: Anomaly | Job) -> tuple[str | None, int | None]:
+    """The node and GPU the trigger is about."""
+    if isinstance(about, Anomaly):
+        return about.node_id, about.gpu_index
+    placement = about.placement
+    if placement is None:
+        return None, None
+    return placement.node_id, placement.gpu_indices[0] if placement.gpu_indices else None
+
+
 def _unknown_finding(about: Anomaly | Job, severity: Severity) -> Finding:
     """What the backend knows by itself, for when the model concludes nothing."""
-    node_id: str | None
+    node_id, gpu_index = _place(about)
     if isinstance(about, Anomaly):
-        node_id, gpu_index, symptom = about.node_id, about.gpu_index, about.message
+        symptom = about.message
     else:
-        placement = about.placement
-        node_id = placement.node_id if placement else None
-        gpu_index = placement.gpu_indices[0] if placement and placement.gpu_indices else None
         symptom = f"job {about.spec.name} {about.status} with exit code {about.exit_code}"
     return Finding(
         node_id=node_id,

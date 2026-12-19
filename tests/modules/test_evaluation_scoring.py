@@ -1,9 +1,10 @@
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 
+from evaluation.scenario import Category
 from evaluation.scoring import Score, failed, normalize, render, score, summarize
-from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.incidents import IncidentCategory, IncidentReport
 from tests.modules.evaluation_world import SCENARIOS
 
 OOM, HEALTHY, STARVED = SCENARIOS["oom-second-gpu"], SCENARIOS["healthy"], SCENARIOS["cpu-starved"]
@@ -103,3 +104,9 @@ def test_the_report_names_every_diagnoser_and_scenario() -> None:
     text = render(scores())
     for name in ("A_rules", "B_llm", OOM.id, HEALTHY.id):
         assert name in text
+
+
+@pytest.mark.parametrize("category", get_args(IncidentCategory))
+def test_every_incident_category_is_scored_as_itself_or_as_no_label(category: str) -> None:
+    expected = {"unknown": "insufficient_evidence"}.get(category, category)
+    assert normalize(category) == (expected if expected in get_args(Category) else "other")

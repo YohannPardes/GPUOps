@@ -163,7 +163,7 @@ example, rent a cloud GPU only through an approved `provision_node`. `send_notif
 message to Telegram, which is the agent's direct use of an external API besides the knowledge base and the cloud
 provider.
 
-**Structured output.** The model fills Pydantic models from `gpuops/domain/`: a `Finding` (category, severity,
+**Structured output.** The model fills Pydantic models from `gpuops/domain/`: a `Finding` (category from the fixed `IncidentCategory` list, severity,
 symptoms, hypotheses, probable root cause, evidence with its sources, confidence) that the backend turns into an
 `IncidentReport`, an `Answer`, a `RuleDraft` or a `JobSpec`.
 

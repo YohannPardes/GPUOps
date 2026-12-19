@@ -2,13 +2,27 @@
 the backend keeps only evidence and sources that really came from the tools and the knowledge base."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from gpuops.domain.monitoring import Severity
 
 Confidence = Literal["low", "medium", "high"]  # an assessment, not a calibrated probability
+# What kind of problem a report is about. A fixed list, so reports can be counted, compared and searched by kind.
+IncidentCategory = Literal[
+    "cuda_oom",  # a job asked for more VRAM than was free
+    "memory_leak",  # VRAM use keeps growing while the work stays the same
+    "thermal_throttling",
+    "power_throttling",
+    "cpu_bottleneck",  # the GPU waits for data: CPU or input pipeline saturated
+    "node_offline",  # the node stopped reporting
+    "hardware_error",  # Xid, ECC or a GPU that fell off the bus
+    "application_error",  # a bug in the job's own code or config
+    "other",  # an established cause that fits none of the above
+    "unknown",  # no cause established
+]
+CATEGORY_HELP = "The kind of problem. unknown when the facts don't establish a cause."
 
 
 class Evidence(BaseModel):
@@ -31,7 +45,7 @@ class Finding(Grounded):
 
     node_id: str | None = None
     gpu_index: int | None = None
-    category: str
+    category: IncidentCategory = Field(description=CATEGORY_HELP)
     severity: Severity
     symptoms: list[str]
     hypotheses: list[str]
@@ -44,6 +58,12 @@ class IncidentReport(Finding):
     incident_id: str
     action_ids: list[str] = []  # the ActionProposals filed during the investigation
     created_at: datetime | None = None  # set by the backend
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def _legacy_category(cls, value: object) -> object:
+        """Reports filed before the categories were fixed had free text: they read as "other"."""
+        return value if value in get_args(IncidentCategory) else "other"
 
 
 class Answer(Grounded):

@@ -81,7 +81,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         diagnosers += [PromptDiagnoser(llm, use_knowledge=True)] if "C" in configs else []
         diagnosers += [AgentDiagnoser(llm, LIMITS, ledger)] if "D" in configs else []
 
-    fleet = FleetConfig.model_validate(yaml.safe_load((ROOT / "fleet.yaml").read_text()))
+    fleet = FleetConfig.model_validate(yaml.safe_load((ROOT / "fleet.yaml").read_text(encoding="utf-8")))
     scenarios = load_scenarios(ROOT / "scenarios.yaml")
     if args.scenarios:
         scenarios = [s for s in scenarios if s.id in args.scenarios]
@@ -90,7 +90,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "scores.jsonl").write_text("".join(s.model_dump_json() + "\n" for s in scores))
+    (out / "scores.jsonl").write_text("".join(s.model_dump_json() + "\n" for s in scores), encoding="utf-8")
     # The LLMs llm_from_env chains, in its order
     models = [
         (env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL) if env.get("ANTHROPIC_API_KEY") else None,
@@ -102,7 +102,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         f"# Evaluation results\n\nRun {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, {len(scenarios)} scenarios, "
         f"{args.repeats} repeat(s), LLM: {model or 'none'}.\n\n"
     )
-    (out / "results.md").write_text(header + render(scores))
+    (out / "results.md").write_text(header + render(scores), encoding="utf-8")
 
 
 def _parser() -> argparse.ArgumentParser:
