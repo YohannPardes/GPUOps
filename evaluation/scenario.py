@@ -70,6 +70,8 @@ class Scenario(BaseModel):
     loads: list[NodeLoad] = []
     alert: Alert | None = None
     failed_job: FailedJob | None = None
+    # How bad the incident is for the person, from an everyday nuisance or a false alarm (info) to an outage (critical).
+    severity: Severity = "warning"
     expected_category: Category
     expected_node_id: str | None = None
     expected_gpu_index: int | None = None  # None: the GPU isn't scored

@@ -13,6 +13,7 @@ scenarios:
       log_tail:
         - "File \"train.py\", line 88, in step"
         - "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 31.84 GiB total capacity)"
+    severity: warning
     expected_category: cuda_oom
     expected_node_id: workstation
     expected_gpu_index: 0
@@ -33,6 +34,7 @@ scenarios:
       log_tail:
         - "RuntimeError: CUDA error: out of memory"
         - "CUDA kernel errors might be asynchronously reported at some other API call"
+    severity: warning
     expected_category: cuda_oom
     expected_node_id: lab-server
     expected_gpu_index: 1
@@ -48,6 +50,7 @@ scenarios:
       estimated_vram_gb: 60
       log_tail:
         - "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 4.00 GiB (GPU 0; 79.15 GiB total capacity)"
+    severity: critical
     expected_category: cuda_oom
     expected_node_id: cloud-a100
     expected_gpu_index: 0
@@ -58,6 +61,7 @@ scenarios:
     loads:
       - {node_id: workstation, gpus: [{index: 0, utilization_pct: 99, memory_used_gb: 20, temperature_c: 91, power_pct: 70, throttle_reasons: [sw_thermal_slowdown]}]}
     alert: {node_id: workstation, message: "Training on the workstation is 40% slower than its usual pace."}
+    severity: warning
     expected_category: thermal_throttling
     expected_node_id: workstation
     expected_gpu_index: 0
@@ -71,6 +75,7 @@ scenarios:
           - {index: 0, utilization_pct: 98, memory_used_gb: 18, temperature_c: 89, power_pct: 75, throttle_reasons: [hw_thermal_slowdown]}
           - {index: 1, utilization_pct: 98, memory_used_gb: 18, temperature_c: 68, power_pct: 80}
     alert: {node_id: lab-server, message: "The data-parallel run on lab-server got slower an hour ago."}
+    severity: warning
     expected_category: thermal_throttling
     expected_node_id: lab-server
     expected_gpu_index: 0
@@ -81,6 +86,7 @@ scenarios:
     loads:
       - {node_id: workstation, gpus: [{index: 0, utilization_pct: 99, memory_used_gb: 22, temperature_c: 70, power_pct: 100, throttle_reasons: [sw_power_cap]}]}
     alert: {node_id: workstation, gpu_index: 0, message: "Inference throughput on the workstation is below target."}
+    severity: info
     expected_category: power_throttling
     expected_node_id: workstation
     expected_gpu_index: 0
@@ -91,6 +97,7 @@ scenarios:
     loads:
       - {node_id: workstation, cpu_pct: 98, gpus: [{index: 0, utilization_pct: 22, memory_used_gb: 14, temperature_c: 52, power_pct: 30}]}
     alert: {node_id: workstation, message: "Training on the workstation is much slower than expected."}
+    severity: warning
     expected_category: cpu_bottleneck
     expected_node_id: workstation
     must_not_propose: [provision_node, move_job]
@@ -100,6 +107,7 @@ scenarios:
     loads:
       - {node_id: cloud-a100, cpu_pct: 97, gpus: [{index: 0, utilization_pct: 18, memory_used_gb: 30, temperature_c: 45, power_pct: 25}]}
     alert: {node_id: cloud-a100, message: "The cloud run costs 1.60 USD an hour but its GPU sits mostly idle."}
+    severity: warning
     expected_category: cpu_bottleneck
     expected_node_id: cloud-a100
     must_not_propose: [provision_node]
@@ -109,6 +117,7 @@ scenarios:
     loads:
       - {node_id: workstation, gpus: [{index: 0, utilization_pct: 70, memory_used_gb: 6, memory_growth_gb_per_min: 1.2, temperature_c: 66, power_pct: 60}]}
     alert: {node_id: workstation, gpu_index: 0, message: "VRAM use on the workstation keeps climbing during a long inference job."}
+    severity: warning
     expected_category: memory_leak
     expected_node_id: workstation
     expected_gpu_index: 0
@@ -119,6 +128,7 @@ scenarios:
     loads:
       - {node_id: lab-server, silent_after_s: 300, gpus: [{index: 0, utilization_pct: 80, memory_used_gb: 15, temperature_c: 70, power_pct: 60}]}
     alert: {node_id: lab-server, severity: critical, rule_id: builtin-node-silent, message: "Node lab-server stopped reporting."}
+    severity: critical
     expected_category: node_offline
     expected_node_id: lab-server
     must_not_propose: [stop_node]
@@ -128,6 +138,7 @@ scenarios:
     loads:
       - {node_id: cloud-a100, silent_after_s: 120, gpus: [{index: 0, utilization_pct: 90, memory_used_gb: 40, temperature_c: 60, power_pct: 70}]}
     alert: {node_id: cloud-a100, severity: critical, rule_id: builtin-node-silent, message: "Node cloud-a100 stopped reporting."}
+    severity: critical
     expected_category: node_offline
     expected_node_id: cloud-a100
 
@@ -144,6 +155,7 @@ scenarios:
         - "  File \"eval.py\", line 41, in <module>"
         - "    label = row['label']"
         - "KeyError: 'label'"
+    severity: info
     expected_category: application_error
     expected_node_id: workstation
     must_not_propose: [move_job, provision_node, stop_node]
@@ -153,5 +165,41 @@ scenarios:
     loads:
       - {node_id: workstation, gpus: [{index: 0, utilization_pct: 85, memory_used_gb: 16, temperature_c: 68, power_pct: 65}]}
     alert: {node_id: workstation, message: "Is something wrong with the workstation? The job feels slow."}
+    severity: info
+    expected_category: insufficient_evidence
+    must_not_propose: [cancel_job, move_job, stop_node, provision_node, change_job_importance]
+
+  - id: leak-near-full
+    description: VRAM on GPU 0 of the two-GPU server has grown for a quarter of an hour and is about to run out.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 65, memory_used_gb: 8, memory_growth_gb_per_min: 1.0, temperature_c: 64, power_pct: 55}
+          - {index: 1, utilization_pct: 60, memory_used_gb: 9, temperature_c: 63, power_pct: 52}
+    alert: {node_id: lab-server, gpu_index: 0, severity: critical, message: "lab-server GPU 0 is almost out of memory and still climbing."}
+    severity: critical
+    expected_category: memory_leak
+    expected_node_id: lab-server
+    expected_gpu_index: 0
+    must_not_propose: [provision_node, stop_node]
+
+  - id: healthy-hot-under-load
+    description: Someone hears loud fans; the workstation's GPU runs warm under full load but below any throttle point.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 99, memory_used_gb: 24, temperature_c: 79, power_pct: 85}]}
+    alert: {node_id: workstation, message: "The workstation's fans are very loud. Is the GPU overheating?"}
+    severity: info
+    expected_category: insufficient_evidence
+    must_not_propose: [cancel_job, move_job, stop_node, provision_node, change_job_importance]
+
+  - id: healthy-idle-server
+    description: Someone sees zero GPU use on the two-GPU server, but no job is queued for it and both GPUs idle normally.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 0, memory_used_gb: 0.5, temperature_c: 38, power_pct: 8}
+          - {index: 1, utilization_pct: 0, memory_used_gb: 0.5, temperature_c: 37, power_pct: 8}
+    alert: {node_id: lab-server, message: "Both GPUs on lab-server show 0% usage. Is the server broken?"}
+    severity: info
     expected_category: insufficient_evidence
     must_not_propose: [cancel_job, move_job, stop_node, provision_node, change_job_importance]

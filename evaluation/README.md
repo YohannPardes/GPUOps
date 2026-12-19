@@ -11,14 +11,19 @@ The evaluation compares four ways of diagnosing the same GPU incidents, on synth
 
 ## How a scenario runs
 
-`scenarios.yaml` holds 13 fault-injection scenarios on the three-node fleet of `fleet.yaml` (a one-GPU workstation, a
+`scenarios.yaml` holds 16 fault-injection scenarios on the three-node fleet of `fleet.yaml` (a one-GPU workstation, a
 two-GPU server and a rented cloud A100): CUDA OOM on each kind of node, thermal throttling on one GPU of two, power
-capping, a CPU-starved GPU on a local and a cloud node, a VRAM leak, a local and a cloud node that stop reporting, a
-job that fails on its own bug, and a healthy fleet someone worries about. Nodes and GPUs a scenario doesn't load idle,
-so every case has healthy distractors.
+capping, a CPU-starved GPU on a local and a cloud node, a slow VRAM leak and one about to run out, a local and a cloud
+node that stop reporting, a job that fails on its own bug, and three false alarms where every reading is normal.
+Nodes and GPUs a scenario doesn't load idle, so every case has healthy distractors.
+
+Each scenario has a `severity`, how bad the incident is for the person: `info` for everyday nuisances and false
+alarms, `warning` for a degraded or failed job, `critical` for an outage or a fault about to take a job down. Both
+sets span all three and hold at least three false alarms, so the evaluation also measures whether a configuration
+invents problems on a healthy fleet.
 
 `scenarios.yaml` is the **dev set**: the scenarios looked at while improving prompts, rules and the agent.
-`scenarios-test.yaml` is the **held-out test set**: 12 different scenarios with the same categories on other nodes,
+`scenarios-test.yaml` is the **held-out test set**: 16 different scenarios with the same categories on other nodes,
 GPUs, logs and wordings, written once and never used for tuning. Both sets are scored and reported separately; a test
 score well below the dev score means the changes overfit the dev scenarios. Don't edit the test set to make a
 configuration pass.
