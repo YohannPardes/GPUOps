@@ -31,8 +31,8 @@ cloud:                         # limits for nodes rented at runtime
   max_cost_per_hour: 3.0       # USD, all cloud nodes together
   idle_stop_minutes: 15
   providers:
-    runpod:
-      enabled: true
+    runpod:                    # no RunPod adapter is built yet; the simulated provider covers cloud bursts
+      enabled: false
       allowed_models: [rtx-4090, a100-80gb, h100-80gb]
     simulated:                 # for demos and evaluation; prices are made up
       enabled: true

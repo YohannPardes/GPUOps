@@ -46,7 +46,7 @@ Statuses (`ApprovalStatus`): `pending â†’ approved | rejected`, then `approved â
 Implementations:
 - `SimulatedProvider(offers, catalog)` rents imaginary machines instantly and keeps them in memory only. Its offers are fleet.yaml's `cloud.providers.simulated.offers`, and `catalog` (`gpu_models`) gives their VRAM. Offer ids are `<model>-x<gpus>-<index>`.
 - `CachedProvider(inner, ttl_s, clock)` wraps any provider. It keeps each requirement's offers for `ttl_s` seconds and clears them after a `provision`, so a tick doesn't call a remote API for every queued job. `offer(offer_id)` always asks the inner provider, because it is checked right before renting.
-- **There is no RunPod adapter yet.** `fleet.yaml` lists a `runpod` provider, but nothing implements it, and a config entry without a provider object is simply ignored.
+- **There is no RunPod adapter yet.** `fleet.yaml` lists a `runpod` provider, switched off (`enabled: false`); the simulated provider covers cloud bursts.
 
 ## CloudBurst (`gpuops/fleet/cloud/burst.py`)
 
