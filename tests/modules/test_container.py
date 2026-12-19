@@ -17,6 +17,7 @@ from gpuops.container import (
     answerers_from_env,
     build_bot,
     build_dependencies,
+    build_knowledge,
     build_system,
     control_plane_client,
     decision_chains,
@@ -237,6 +238,13 @@ def test_the_knowledge_base_parts_follow_config() -> None:
     deps.vector_store.upsert([Chunk(id="rb-1#0", text="disk full", metadata=meta)], [[1.0] * DIM])
     assert [h.chunk.id for h in deps.vector_store.search([1.0] * DIM, k=1)] == ["rb-1#0"]
     assert deps.converter.convert(b"Disk full: free space.", "text/plain")
+
+
+def test_the_ingest_knowledge_base_follows_config_without_any_llm() -> None:
+    kb = build_knowledge(config().knowledge, {})
+
+    assert kb.embedder.dimension == DIM
+    assert kb.converter.convert(b"Disk full: free space.", "text/plain")
 
 
 def test_the_simulated_provider_is_there_only_when_fleet_yaml_enables_it() -> None:

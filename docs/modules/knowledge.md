@@ -83,7 +83,24 @@ kb.search(query: str, k: int | None = None, filters: dict[str, str] | None = Non
 - Indexes `metadata.doc_id` and `metadata.kind`, which deletes and the agent's filters use. In-process Qdrant ignores these indexes.
 - Pass `dimension=embedder.dimension`.
 
-Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_store` through `Dependencies` and builds one `KnowledgeBase` with `TextConverter`, 1,500-character chunks (`CHUNK_CHARS`) and `top_k=5` (`TOP_K`). The agent's `search_knowledge` tool reads it, and the `IncidentDesk` (`gpuops/agent/desk.py`) ingests every incident report it files, as `kind="incident"`. In production, `build_dependencies` builds them from the `knowledge` section of config.yaml (embeddings URL, model, dimension, Qdrant URL, collection), with `EMBEDDINGS_API_KEY` from the environment; `knowledge.docling: true` swaps `TextConverter` for `DoclingConverter` in a `ProcessConverter` worker. There is no route or command to ingest runbooks or documents.
+Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_store` through `Dependencies` and builds one `KnowledgeBase` with `TextConverter`, 1,500-character chunks (`CHUNK_CHARS`) and `top_k=5` (`TOP_K`). The agent's `search_knowledge` tool reads it, and the `IncidentDesk` (`gpuops/agent/desk.py`) ingests every incident report it files, as `kind="incident"`. In production, `build_dependencies` builds them from the `knowledge` section of config.yaml (embeddings URL, model, dimension, Qdrant URL, collection), with `EMBEDDINGS_API_KEY` from the environment; `knowledge.docling: true` swaps `TextConverter` for `DoclingConverter` in a `ProcessConverter` worker. `build_knowledge(config.knowledge, env)` builds the same knowledge base without an LLM, for the ingest command.
+
+## Loading business documents
+
+`python -m gpuops.ingest <folder> --config config.yaml` loads a folder of documents into the knowledge base the control plane searches (same embeddings, Qdrant URL and collection):
+
+```sh
+uv run --env-file .env python -m gpuops.ingest docs/runbooks --config config.yaml
+# with Docker Compose, while Qdrant runs:
+docker compose run --rm -v ./docs/runbooks:/docs:ro gpuops python -m gpuops.ingest /docs
+```
+
+- `ingest_folder(knowledge, folder, default_kind="runbook")` (`folder.py`) reads `.md`, `.txt`, `.pdf` and `.docx` files recursively and skips other files. `.md` and `.txt` are read as plain text. PDF and DOCX need `knowledge.docling: true` and the Docling group; without them they are reported as failed.
+- The doc id is the file's path under the folder without its extension, so running the command again replaces each document instead of duplicating it. Deleting a file does not remove its document.
+- Files named `policy-*` are policies and `profile-*` profiles; the others get `--kind` (`runbook` by default, or `documentation`). The title is a text file's first non-empty line, else the file name.
+- It prints one line per file and exits with 1 if any file failed.
+
+`docs/runbooks/` is the shipped corpus: the runbooks and action policy of `evaluation/knowledge/` (copied, so the evaluation's corpus stays fixed), plus policies on job importance and cloud spend and a runbook for jobs stuck in the queue. Keep a README out of that folder, since it would be ingested too.
 
 ## Docling (optional)
 

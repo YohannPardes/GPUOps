@@ -25,7 +25,7 @@ from gpuops.agent.desk import IncidentDesk
 from gpuops.agent.tools import Backend
 from gpuops.api.app import create_app
 from gpuops.api.services import Services
-from gpuops.config import AppConfig
+from gpuops.config import AppConfig, KnowledgeConfig
 from gpuops.decisions.base import DecisionModel
 from gpuops.decisions.fallback import FallbackDecisions
 from gpuops.decisions.jev import JevDecisionModel
@@ -133,11 +133,6 @@ def build_dependencies(config: AppConfig, fleet: FleetConfig, env: Mapping[str, 
     process when config.knowledge.docling, the simulated cloud provider when fleet.yaml enables it, the answerers
     that need settings (answerers_from_env), and the Telegram chat bot when TELEGRAM_BOT_TOKEN and
     TELEGRAM_ADMIN_CHAT_ID are set: it talks to this control plane's own API and gets every notification."""
-    kb = config.knowledge
-    embedder = OpenAICompatEmbedder(
-        kb.embeddings_url, kb.embeddings_model, kb.dimension, api_key=env.get("EMBEDDINGS_API_KEY", "EMPTY")
-    )
-    qdrant = QdrantClient(location=":memory:") if kb.qdrant_url == ":memory:" else QdrantClient(url=kb.qdrant_url)
     channels: list[tuple[Notifier, Severity]] = []
     if topic := env.get("NTFY_TOPIC_URL"):
         channels.append((NtfyNotifier(topic, env.get("NTFY_TOKEN")), "critical"))
@@ -150,8 +145,8 @@ def build_dependencies(config: AppConfig, fleet: FleetConfig, env: Mapping[str, 
     return Dependencies(
         llm=llm_from_env(env),
         notifier=NotificationRouter(channels),
-        embedder=embedder,
-        vector_store=QdrantVectorStore(qdrant, kb.collection, kb.dimension),
+        embedder=_embedder(config.knowledge, env),
+        vector_store=_vector_store(config.knowledge),
         clock=lambda: datetime.now(UTC),
         answerers=answerers_from_env(env),
         cloud_providers=(
@@ -159,9 +154,34 @@ def build_dependencies(config: AppConfig, fleet: FleetConfig, env: Mapping[str, 
             if simulated and simulated.enabled
             else {}
         ),
-        converter=_docling() if kb.docling else TextConverter(),
+        converter=_converter(config.knowledge),
         chat_bot=bot,
     )
+
+
+def build_knowledge(config: KnowledgeConfig, env: Mapping[str, str]) -> KnowledgeBase:
+    """The knowledge base the control plane searches, as config.knowledge sets it up, for tools that only ingest."""
+    return _knowledge_base(_converter(config), _embedder(config, env), _vector_store(config))
+
+
+def _knowledge_base(converter: DocumentConverter, embedder: Embedder, store: VectorStore) -> KnowledgeBase:
+    # one place for the chunking settings, so ingested documents are cut the way build_system expects
+    return KnowledgeBase(converter, Chunker(CHUNK_CHARS), embedder, store, TOP_K)
+
+
+def _embedder(config: KnowledgeConfig, env: Mapping[str, str]) -> Embedder:
+    key = env.get("EMBEDDINGS_API_KEY", "EMPTY")
+    return OpenAICompatEmbedder(config.embeddings_url, config.embeddings_model, config.dimension, api_key=key)
+
+
+def _vector_store(config: KnowledgeConfig) -> VectorStore:
+    url = config.qdrant_url
+    client = QdrantClient(location=":memory:") if url == ":memory:" else QdrantClient(url=url)
+    return QdrantVectorStore(client, config.collection, config.dimension)
+
+
+def _converter(config: KnowledgeConfig) -> DocumentConverter:
+    return _docling() if config.docling else TextConverter()
 
 
 def _docling() -> DocumentConverter:
@@ -195,7 +215,7 @@ def build_system(
     actions = ActionService(SqliteActionStore(db_path), deps.notifier, handlers, clock)
 
     reserve = fleet.defaults.vram_reserve_gb
-    knowledge = KnowledgeBase(deps.converter, Chunker(CHUNK_CHARS), deps.embedder, deps.vector_store, TOP_K)
+    knowledge = _knowledge_base(deps.converter, deps.embedder, deps.vector_store)
     ledger = TokenLedger(limits.daily_tokens, clock)  # one daily cap for every LLM call
     backend = Backend(
         metrics=metrics,
