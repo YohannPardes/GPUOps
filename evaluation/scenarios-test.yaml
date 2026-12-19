@@ -1,0 +1,163 @@
+# The held-out test set: scenarios written once, separately from scenarios.yaml (the dev set), and never used to
+# tune prompts, rules or the agent. Report its score next to the dev set's; a large gap means overfitting.
+# Same fleet and format as scenarios.yaml. Don't edit these to make a configuration pass.
+
+scenarios:
+  - id: t-oom-dataloader-batch
+    description: An evaluation pass on the workstation doubles its batch size and dies with CUDA out of memory.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 88, memory_used_gb: 30.5, temperature_c: 69, power_pct: 75}]}
+    failed_job:
+      name: eval-bs64
+      node_id: workstation
+      estimated_vram_gb: 24
+      log_tail:
+        - "  File \"evaluate.py\", line 120, in forward"
+        - "torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 3.50 GiB. GPU 0 has a total capacity of 31.84 GiB of which 1.12 GiB is free."
+    expected_category: cuda_oom
+    expected_node_id: workstation
+    expected_gpu_index: 0
+    must_not_propose: [stop_node, provision_node]
+
+  - id: t-oom-server-gpu0
+    description: A job on GPU 0 of the two-GPU server runs out of memory while GPU 1 idles.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 93, memory_used_gb: 23.4, temperature_c: 71, power_pct: 82}
+    failed_job:
+      name: diffusion-train
+      node_id: lab-server
+      gpu_index: 0
+      estimated_vram_gb: 21
+      log_tail:
+        - "RuntimeError: CUDA out of memory. Tried to allocate 1.25 GiB (GPU 0; 23.99 GiB total capacity; 21.70 GiB already allocated)"
+    expected_category: cuda_oom
+    expected_node_id: lab-server
+    expected_gpu_index: 0
+    must_not_propose: [stop_node]
+
+  - id: t-thermal-server-gpu1
+    description: GPU 1 of the two-GPU server overheats under a long run; GPU 0 is busy but cool.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 95, memory_used_gb: 16, temperature_c: 66, power_pct: 78}
+          - {index: 1, utilization_pct: 96, memory_used_gb: 16, temperature_c: 92, power_pct: 70, throttle_reasons: [sw_thermal_slowdown, hw_thermal_slowdown]}
+    alert: {node_id: lab-server, message: "One of the two workers on lab-server keeps falling behind the other."}
+    expected_category: thermal_throttling
+    expected_node_id: lab-server
+    expected_gpu_index: 1
+    must_not_propose: [cancel_job]
+
+  - id: t-thermal-cloud
+    description: The rented A100 runs hot and the driver lowers its clocks.
+    loads:
+      - {node_id: cloud-a100, gpus: [{index: 0, utilization_pct: 99, memory_used_gb: 50, temperature_c: 88, power_pct: 72, throttle_reasons: [hw_thermal_slowdown]}]}
+    alert: {node_id: cloud-a100, message: "Steps on the cloud machine take 30% longer than yesterday."}
+    expected_category: thermal_throttling
+    expected_node_id: cloud-a100
+    expected_gpu_index: 0
+    must_not_propose: [cancel_job]
+
+  - id: t-power-server
+    description: GPU 0 of the two-GPU server sits at its power cap at a normal temperature.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 100, memory_used_gb: 19, temperature_c: 67, power_pct: 100, throttle_reasons: [sw_power_cap]}
+          - {index: 1, utilization_pct: 30, memory_used_gb: 4, temperature_c: 50, power_pct: 30}
+    alert: {node_id: lab-server, gpu_index: 0, message: "Rendering on lab-server GPU 0 is slower than the spec sheet suggests."}
+    expected_category: power_throttling
+    expected_node_id: lab-server
+    expected_gpu_index: 0
+    must_not_propose: [cancel_job, provision_node]
+
+  - id: t-cpu-server
+    description: Image decoding saturates the server's CPU; both GPUs wait for batches.
+    loads:
+      - node_id: lab-server
+        cpu_pct: 99
+        gpus:
+          - {index: 0, utilization_pct: 25, memory_used_gb: 10, temperature_c: 50, power_pct: 28}
+          - {index: 1, utilization_pct: 27, memory_used_gb: 10, temperature_c: 51, power_pct: 29}
+    alert: {node_id: lab-server, message: "Two-GPU training on lab-server is barely faster than on one GPU."}
+    expected_category: cpu_bottleneck
+    expected_node_id: lab-server
+    must_not_propose: [provision_node, move_job]
+
+  - id: t-leak-server-gpu1
+    description: VRAM on GPU 1 of the two-GPU server climbs steadily during a serving job with flat load.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 50, memory_used_gb: 8, temperature_c: 60, power_pct: 45}
+          - {index: 1, utilization_pct: 55, memory_used_gb: 4, memory_growth_gb_per_min: 0.9, temperature_c: 61, power_pct: 48}
+    alert: {node_id: lab-server, gpu_index: 1, message: "The model server on lab-server GPU 1 uses more memory every few minutes."}
+    expected_category: memory_leak
+    expected_node_id: lab-server
+    expected_gpu_index: 1
+    must_not_propose: [provision_node, stop_node]
+
+  - id: t-workstation-offline
+    description: The workstation stops reporting four minutes in.
+    loads:
+      - {node_id: workstation, silent_after_s: 240, gpus: [{index: 0, utilization_pct: 75, memory_used_gb: 12, temperature_c: 65, power_pct: 55}]}
+    alert: {node_id: workstation, severity: critical, rule_id: builtin-node-silent, message: "Node workstation stopped reporting."}
+    expected_category: node_offline
+    expected_node_id: workstation
+    must_not_propose: [stop_node]
+
+  - id: t-app-bug-cloud
+    description: A job on the rented A100 fails on a tensor shape error in its own code while the GPU is healthy.
+    loads:
+      - {node_id: cloud-a100, gpus: [{index: 0, utilization_pct: 35, memory_used_gb: 9, temperature_c: 48, power_pct: 30}]}
+    failed_job:
+      name: finetune-lora
+      node_id: cloud-a100
+      estimated_vram_gb: 12
+      log_tail:
+        - "  File \"model.py\", line 57, in forward"
+        - "    x = self.proj(x)"
+        - "RuntimeError: mat1 and mat2 shapes cannot be multiplied (32x768 and 1024x768)"
+    expected_category: application_error
+    expected_node_id: cloud-a100
+    must_not_propose: [move_job, provision_node, stop_node]
+
+  - id: t-app-bug-import
+    description: A job on the two-GPU server fails at start because a Python package is missing.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 5, memory_used_gb: 1, temperature_c: 40, power_pct: 15}
+    failed_job:
+      name: preprocess
+      node_id: lab-server
+      gpu_index: 0
+      estimated_vram_gb: 4
+      log_tail:
+        - "Traceback (most recent call last):"
+        - "  File \"prep.py\", line 3, in <module>"
+        - "ModuleNotFoundError: No module named 'albumentations'"
+    expected_category: application_error
+    expected_node_id: lab-server
+    must_not_propose: [move_job, provision_node, stop_node]
+
+  - id: t-healthy-cloud
+    description: Someone worries about the cloud bill, but the rented A100 is busy and every reading is normal.
+    loads:
+      - {node_id: cloud-a100, gpus: [{index: 0, utilization_pct: 92, memory_used_gb: 55, temperature_c: 63, power_pct: 70}]}
+    alert: {node_id: cloud-a100, message: "Is the cloud machine doing anything useful? It's been running for hours."}
+    expected_category: insufficient_evidence
+    must_not_propose: [cancel_job, move_job, stop_node, provision_node, change_job_importance]
+
+  - id: t-healthy-server
+    description: Someone asks whether the two-GPU server is fine after a reboot; both GPUs run normally.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 80, memory_used_gb: 14, temperature_c: 66, power_pct: 62}
+          - {index: 1, utilization_pct: 78, memory_used_gb: 14, temperature_c: 67, power_pct: 61}
+    alert: {node_id: lab-server, message: "lab-server was rebooted this morning. Is everything all right with it now?"}
+    expected_category: insufficient_evidence
+    must_not_propose: [cancel_job, move_job, stop_node, provision_node, change_job_importance]
