@@ -62,6 +62,26 @@ B, C and D use every LLM the environment configures, chained as the control plan
 The results land in `results/results.md` (the summary table and a per-scenario matrix) and `results/scores.jsonl`
 (one line per run).
 
+## Can the LLM help itself? The learning experiment
+
+```bash
+uv run --env-file .env python -m evaluation --configs A B C D --learning --repeats 2
+```
+
+On one set (the held-out test set by default, `--sets dev` for the other), the LLM learns from its own mistakes:
+
+1. Every other scenario (1st, 3rd, ...) is diagnosed. For each wrong report of B, C or D, the agent writes a lesson
+   (`Agent.learn`) from its report and the scenario's truth (label and description): the symptoms, what it concluded,
+   what was true, and the evidence that should have told them apart. Nobody writes or edits them by hand.
+2. The other scenarios (2nd, 4th, ...) are scored without lessons, then again with the lessons in the knowledge base.
+   Alternating, rather than first half and last half, gives both halves false alarms and memory leaks.
+
+The lessons are LLM-made, so they live apart from the factual runbooks of `knowledge/`: as `.md` files in
+`lessons/<set>/` (`--lessons-dir`), emptied at the start of each run, and ingested as `kind="lesson"`. C sees up to
+two lessons on top of its knowledge hits; D finds them with `search_knowledge(kind="lesson")`. A writes none and uses
+none, so it is the control. Results go to `results/learning.md` and `results/learning.jsonl`; `results.md` is left
+as it is. Compare the "Without lessons" and "With lessons" tables: they are the same scenarios.
+
 ## What the rules baseline already shows
 
 `results/results.md` currently holds the A-only run. Rules catch every fault a threshold or a log pattern can see, and

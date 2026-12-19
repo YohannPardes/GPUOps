@@ -2,7 +2,7 @@
 
 A_rules: the deterministic layer alone (monitoring rules and a log pattern), no LLM.
 B_llm: one structured LLM call on a summary of the telemetry and the trigger, no knowledge, no tools.
-C_llm_rag: B plus the knowledge base hits for the trigger.
+C_llm_rag: B plus the knowledge base hits for the trigger, and the lessons it wrote about past mistakes, if any.
 D_agent: the GPUOps agent, investigating with its tools.
 """
 
@@ -24,6 +24,7 @@ from gpuops.agent.prompts import CATEGORIES
 from gpuops.domain.agent import AgentLimits
 from gpuops.domain.incidents import Evidence, Finding, IncidentCategory, IncidentReport
 from gpuops.domain.jobs import Job
+from gpuops.domain.knowledge import Hit
 from gpuops.domain.monitoring import Condition, MonitoringRule, Severity
 from gpuops.llm.base import LlmProvider
 from gpuops.llm.metering import TokenLedger
@@ -34,12 +35,13 @@ WINDOW = timedelta(minutes=15)  # the telemetry every diagnoser may look at
 OOM_LOG = re.compile(r"out of memory", re.IGNORECASE)
 TELEMETRY, JOB_LOG = "telemetry", "job_log"  # what B and C may cite, besides retrieved documents
 MB_PER_GB = 1024
+LESSONS = 2  # lessons C sees, on top of its knowledge hits
 
 PROMPT = (
     "You diagnose GPU fleet incidents from the facts given. Set node_id and gpu_index to where the problem is. "
     f"Cite evidence only from these sources: '{TELEMETRY}' (the telemetry summary), '{JOB_LOG}' (the failed job's "
-    "log) or the id of a knowledge document given to you. If the facts don't establish a cause, set "
-    "insufficient_evidence. " + CATEGORIES
+    "log) or the id of a knowledge document given to you. Lessons are notes you wrote about your own past "
+    "mistakes. If the facts don't establish a cause, set insufficient_evidence. " + CATEGORIES
 )
 
 
@@ -92,9 +94,15 @@ class PromptDiagnoser(Diagnoser):
         facts = [json.dumps({"trigger": case.trigger.model_dump(mode="json"), "telemetry": telemetry})]
         trace = Trace(tools_called={TELEMETRY, JOB_LOG} if isinstance(case.trigger, Job) else {TELEMETRY})
         if self._use_knowledge:
-            hits = case.backend.knowledge.search(_query(case, telemetry))
+            query = _query(case, telemetry)
+            hits = case.backend.knowledge.search(query)
+            # lessons are searched apart, so the runbooks can't crowd them out
+            seen = {h.chunk.id for h in hits}
+            hits += [
+                h for h in case.backend.knowledge.search(query, LESSONS, {"kind": "lesson"}) if h.chunk.id not in seen
+            ]
             trace.docs_retrieved.update(h.chunk.metadata.doc_id for h in hits)
-            facts += [f"Knowledge document {h.chunk.metadata.doc_id}:\n{h.chunk.text}" for h in hits]
+            facts += [f"{_label(h)} {h.chunk.metadata.doc_id}:\n{h.chunk.text}" for h in hits]
         messages = [SystemMessage(PROMPT), HumanMessage("\n\n".join(facts))]
         finding = ask_structured(self._llm, Finding, messages, self._timeout_s)
         return ground(_report(case, finding or _nothing(*_about(case), _severity(case))), trace)
@@ -147,6 +155,10 @@ def summarize_telemetry(case: Case) -> list[dict[str, Any]]:
 
 def _spread(values: list[float]) -> dict[str, float]:
     return {"min": round(min(values), 1), "mean": round(mean(values), 1), "max": round(max(values), 1)}
+
+
+def _label(hit: Hit) -> str:
+    return "Lesson from your past mistakes" if hit.chunk.metadata.kind == "lesson" else "Knowledge document"
 
 
 def _query(case: Case, telemetry: list[dict[str, Any]]) -> str:

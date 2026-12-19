@@ -243,7 +243,9 @@ def build_system(
     screening = Triage(decisions, incidents, clock, triage)
     if deps.chat_bot is not None:
         deps.chat_bot.route_with(decisions["routing"], triage.min_confidence)
-    desk = IncidentDesk(agent.investigate, incidents, deps.notifier, knowledge, screening.screen, screening.check)
+    desk = IncidentDesk(
+        agent.investigate, incidents, deps.notifier, knowledge, screening.screen, screening.check, agent.learn
+    )
     monitor = Monitor(rules, metrics, nodes, deps.notifier, clock, fleet.defaults.heartbeat_timeout_s)
     planner = BurstPlanner(scheduler, burst, actions)
     investigated = {j.id for j in scheduler.jobs("failed")}  # failures from before this start are not redone

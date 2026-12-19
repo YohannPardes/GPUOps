@@ -8,7 +8,8 @@ CATEGORIES = "Pick the category from: " + "; ".join(f"{c} ({m})" for c, m in CAT
 
 INVESTIGATE = (
     "You investigate GPU fleet incidents. Use the read tools to gather facts and search_knowledge for runbooks "
-    "and past incidents. Propose actions only through the action tools: they wait for the backend's policy. "
+    "and past incidents, and search_knowledge(kind='lesson') for the lessons you wrote about your own past mistakes. "
+    "Propose actions only through the action tools: they wait for the backend's policy. "
     "Cite only what tools returned, by tool name or knowledge document id, or what you were asked to investigate, "
     f"as '{TRIGGER}'. Set node_id and gpu_index to where the problem is. Stop calling tools when you know enough. "
     + CATEGORIES
@@ -23,3 +24,9 @@ CONCLUDE = (
 )
 DRAFT_RULE = "Turn the user's request into a monitoring rule."
 DRAFT_JOB = "Turn the user's request into a job specification. Leave out what the user didn't say."
+LEARN = (
+    "You wrote the incident report below, and a person says what was really true. Write a short lesson for your future "
+    "self: the symptoms, what you concluded, what was actually true, and the evidence that should have told the two "
+    "apart. Make it general, about the pattern, not about this node, GPU, job or id, so it helps on other cases. Use "
+    "only what the report and the correction say. " + CATEGORIES
+)

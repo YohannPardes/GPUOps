@@ -5,7 +5,7 @@ same overconfident claims, so these tests hold whatever tools and prompts the ag
 
 from typing import Any
 
-from gpuops.domain.incidents import Answer
+from gpuops.domain.incidents import Answer, Lesson
 from tests.e2e.conftest import BUDGET, MakeE2E
 
 OOM_LOG = ("torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 31.84 GiB total capacity)",)
@@ -73,3 +73,33 @@ def test_a_question_the_agent_cannot_settle_says_the_evidence_is_insufficient(ma
     assert answer.related_incident_id is None  # no problem was established, so nothing is filed
     assert e2e.incidents() == []
     assert e2e.llm.calls <= BUDGET.max_tool_calls + 1  # the budget, plus at most one call to conclude
+
+
+LESSON: dict[str, Any] = {
+    "title": "Check what else holds VRAM before blaming a job's size",
+    "symptoms": ["training exited with CUDA out of memory"],
+    "concluded": "training alone needs more VRAM than the GPU has",
+    "actually": "another job held most of the GPU's memory",
+    "telling_evidence": ["VRAM was in use before training started"],
+    "rule_of_thumb": "look at every job on the GPU before resizing one",
+}
+
+
+def test_a_person_corrects_a_report_and_the_agent_writes_itself_a_lesson(make_e2e: MakeE2E) -> None:
+    e2e = make_e2e(answers=[OVERCONFIDENT_REPORT, LESSON])
+    e2e.push(vram_used_gb=0.5)
+    training = e2e.submit(name="training", estimated_vram_gb=18)
+    e2e.settle()
+    e2e.report_job("workstation", training.id, "running")
+    e2e.report_job("workstation", training.id, "failed", exit_code=1, logs=OOM_LOG)
+    e2e.settle()
+    [report] = e2e.incidents()
+
+    correction = {"category": "application_error", "note": "the script set the batch size ten times too high"}
+    response = e2e.client.post(f"/api/incidents/{report.incident_id}/correction", json=correction)
+
+    assert response.status_code == 200
+    assert Lesson.model_validate(response.json()).rule_of_thumb == LESSON["rule_of_thumb"]
+    assert e2e.incidents() == [report]  # the report stays as it was filed
+    unknown = e2e.client.post("/api/incidents/INC-unknown/correction", json=correction)
+    assert unknown.status_code == 404

@@ -1,12 +1,13 @@
 """Files what the agent concludes: stored, sent to the administrator, and added to the knowledge base, so later
-investigations find similar past incidents with search_knowledge(kind="incident")."""
+investigations find similar past incidents with search_knowledge(kind="incident"). When a person corrects a report,
+the agent writes a lesson about its mistake, found with search_knowledge(kind="lesson")."""
 
 import logging
 from collections.abc import Callable
 
 from gpuops.agent.loop import AgentUnavailable
 from gpuops.domain.decisions import Screening
-from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.incidents import Correction, IncidentReport, Lesson
 from gpuops.domain.jobs import Job
 from gpuops.domain.knowledge import DocMetadata
 from gpuops.domain.monitoring import Anomaly
@@ -27,9 +28,12 @@ class IncidentDesk:
         knowledge: KnowledgeBase,
         screen: Callable[[Anomaly | Job], Screening] = lambda about: Screening(investigate=True),
         check: Callable[[IncidentReport], IncidentReport] = lambda report: report,
+        learn: Callable[[IncidentReport, Correction], Lesson] | None = None,
     ) -> None:
         """investigate: the agent's investigation, which raises AgentUnavailable when the LLM can't be reached.
-        screen: whether it is worth investigating (Triage.screen); check: the report's last check (Triage.check)."""
+        screen: whether it is worth investigating (Triage.screen); check: the report's last check (Triage.check).
+        learn: the agent writing a lesson about a report a person corrected (Agent.learn)."""
+        self._learn = learn
         self._investigate = investigate
         self._screen = screen
         self._check = check
@@ -75,6 +79,24 @@ class IncidentDesk:
             self._knowledge.ingest(_as_text(report, title, cause).encode(), "text/plain", metadata)
         except Exception:
             log.exception("incident %s not added to the knowledge base", report.incident_id)
+
+    def correct(self, incident_id: str, correction: Correction) -> Lesson | None:
+        """Have the agent write a lesson about the report a person corrected, and add it to the knowledge base as a
+        "lesson", apart from the factual documents. None for an unknown incident. AgentUnavailable or DraftRefused
+        from the agent; the report itself is left as it was filed."""
+        report = self._store.get(incident_id)
+        if report is None or self._learn is None:
+            return None
+        lesson = self._learn(report, correction)
+        metadata = DocMetadata(
+            doc_id=f"lesson-{incident_id}",  # one lesson per incident: a new correction replaces it
+            kind="lesson",
+            source="gpuops-agent",  # written by the LLM, not a factual source
+            title=lesson.title,
+            error_category=correction.category,
+        )
+        self._knowledge.ingest(lesson.text().encode(), "text/plain", metadata)
+        return lesson
 
     def _tell(self, note: Notification) -> None:
         try:

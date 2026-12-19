@@ -1,5 +1,9 @@
 """Runs the evaluation and writes its results: python -m evaluation --configs A B C D --repeats 2
 
+With --learning it runs the learning experiment instead, on the held-out test set by default: the LLM writes lessons
+from its mistakes on every other scenario (into --lessons-dir, apart from the runbooks), and the remaining scenarios are
+scored without and then with those lessons. It writes learning.md and learning.jsonl, leaving results.md as it is.
+
 B, C and D use every LLM the environment configures, chained as gpuops.container.llm_from_env does: Claude
 (ANTHROPIC_API_KEY), an OpenAI-compatible API (LLM_MODEL, LLM_API_KEY) and Ollama (OLLAMA_URL, OLLAMA_MODEL).
 C and D also need embeddings for the knowledge base: EMBEDDINGS_URL, EMBEDDINGS_MODEL, EMBEDDINGS_DIMENSION and
@@ -16,6 +20,7 @@ import yaml
 
 from evaluation.case import case_maker, ingest_corpus
 from evaluation.diagnosers import AgentDiagnoser, Diagnoser, PromptDiagnoser, RulesDiagnoser
+from evaluation.learning import PHASES, experiment, lesson_writer
 from evaluation.run import run
 from evaluation.scenario import SETS, load_sets
 from evaluation.scoring import Score, render
@@ -33,6 +38,9 @@ from gpuops.llm.metering import MeteredLlm, TokenLedger
 
 ROOT = Path(__file__).parent
 TITLES = {"dev": "Dev set: iterated on", "test": "Held-out test set: never tuned on"}
+PHASE_TITLES = dict(
+    zip(PHASES, ["Learned on: lessons written from these", "Without lessons", "With lessons"], strict=True)
+)
 BUDGET = Budget(max_tool_calls=8, timeout_s=180, max_tokens=80_000)  # per investigation, for D
 LIMITS = AgentLimits(
     incident={"info": BUDGET, "warning": BUDGET, "critical": BUDGET},
@@ -57,6 +65,11 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     args = _parser().parse_args(argv)
     env = os.environ if env is None else env
     configs = set(args.configs)
+    if args.learning and not configs - {"A"}:
+        raise SystemExit("the learning experiment needs an LLM configuration (B, C or D) to write lessons")
+    names = args.sets or (["test"] if args.learning else list(SETS))
+    if args.learning and len(names) > 1:
+        raise SystemExit("the learning experiment runs on one set at a time: give --sets dev or --sets test")
     needs_knowledge = bool(configs & {"C", "D"})
     if needs_knowledge and "EMBEDDINGS_URL" not in env:
         raise SystemExit(
@@ -76,6 +89,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
 
     ledger = TokenLedger(LIMITS.daily_tokens, lambda: datetime.now(UTC))
     diagnosers: list[Diagnoser] = [RulesDiagnoser()] if "A" in configs else []
+    llm = None
     if configs - {"A"}:
         llm = MeteredLlm(llm_from_env(env), ledger)
         diagnosers += [PromptDiagnoser(llm, use_knowledge=False)] if "B" in configs else []
@@ -85,19 +99,25 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     fleet = FleetConfig.model_validate(yaml.safe_load((ROOT / "fleet.yaml").read_text(encoding="utf-8")))
     sets = {
         name: [s for s in scenarios if not args.scenarios or s.id in args.scenarios]
-        for name, scenarios in load_sets(ROOT, args.sets).items()
+        for name, scenarios in load_sets(ROOT, names).items()
     }
     scores: dict[str, list[Score]] = {}
     with tempfile.TemporaryDirectory(prefix="gpuops-eval-") as workdir:
         make_case = case_maker(fleet, knowledge, Path(workdir))
         for name, scenarios in sets.items():
-            if scenarios:
+            if scenarios and args.learning and llm is not None:
+                lessons = Path(args.lessons_dir) / name
+                learn = lesson_writer(llm, LIMITS, lessons, ledger)
+                done = experiment(diagnosers, scenarios, make_case, knowledge, learn, lessons, args.repeats, ledger)
+                scores = {phase: [s for s in done if s.split == phase] for phase in PHASES}
+            elif scenarios:
                 done = run(diagnosers, scenarios, make_case, args.repeats, ledger)
                 scores[name] = [s.model_copy(update={"split": name}) for s in done]
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "scores.jsonl").write_text(
+    stem = "learning" if args.learning else "scores"
+    (out / f"{stem}.jsonl").write_text(
         "".join(s.model_dump_json() + "\n" for done in scores.values() for s in done), encoding="utf-8"
     )
     # The LLMs llm_from_env chains, in its order
@@ -112,6 +132,12 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         f"{sum(len(s) for s in sets.values())} scenarios, "
         f"{args.repeats} repeat(s), LLM: {model or 'none'}.\n\n"
     )
+    if args.learning:
+        written = sorted(p.stem for name in sets for p in (Path(args.lessons_dir) / name).glob("*.md"))
+        sections = [f"## {PHASE_TITLES[phase]}\n\n{render(done)}" for phase, done in scores.items() if done]
+        sections.append(f"## Lessons the LLM wrote ({len(written)})\n\n" + "".join(f"- {w}\n" for w in written))
+        (out / "learning.md").write_text(header + "\n".join(sections), encoding="utf-8")
+        return
     sections = [f"## {TITLES[name]} ({len(sets[name])} scenarios)\n\n{render(done)}" for name, done in scores.items()]
     (out / "results.md").write_text(header + "\n".join(sections), encoding="utf-8")
 
@@ -120,9 +146,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m evaluation", description=__doc__)
     parser.add_argument("--configs", nargs="+", choices=["A", "B", "C", "D"], default=["A", "B", "C", "D"])
     parser.add_argument("--repeats", type=int, default=1)
-    parser.add_argument("--sets", nargs="+", choices=list(SETS), default=list(SETS), help="dev, test or both")
+    parser.add_argument("--sets", nargs="+", choices=list(SETS), help="dev, test or both (both; test with --learning)")
     parser.add_argument("--scenarios", nargs="*", help="scenario ids; all by default")
     parser.add_argument("--out", default=str(ROOT / "results"))
+    parser.add_argument("--learning", action="store_true", help="run the learning experiment (see above)")
+    parser.add_argument("--lessons-dir", default=str(ROOT / "lessons"), help="where the LLM's lessons go, per set")
     return parser
 
 

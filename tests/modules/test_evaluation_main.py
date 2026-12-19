@@ -66,3 +66,26 @@ def test_a_run_can_take_the_held_out_set_alone(tmp_path: Path) -> None:
     scores = [json.loads(line) for line in (tmp_path / "scores.jsonl").read_text().splitlines()]
     assert scores and {s["split"] for s in scores} == {"test"}
     assert "Dev set" not in (tmp_path / "results.md").read_text()
+
+
+def test_the_learning_experiment_needs_an_llm_to_write_lessons(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="LLM"):
+        main(["--configs", "A", "--learning", "--out", str(tmp_path)], env={})
+
+
+def test_the_learning_experiment_writes_its_lessons_apart_from_the_runbooks(tmp_path: Path) -> None:
+    # Nothing listens on port 9: every LLM call fails, so no lesson is written, and the run still reports
+    env = {"OLLAMA_URL": "http://127.0.0.1:9", "OLLAMA_MODEL": "qwen3:8b"}
+    lessons = tmp_path / "lessons"
+    args = ["--configs", "A", "B", "--learning", "--scenarios", "t-oom-dataloader-batch", "t-oom-server-gpu0"]
+    main([*args, "--lessons-dir", str(lessons), "--out", str(tmp_path)], env=env)
+    scores = [json.loads(line) for line in (tmp_path / "learning.jsonl").read_text().splitlines()]
+    assert {(s["split"], s["scenario_id"]) for s in scores} == {
+        ("learned-on", "t-oom-dataloader-batch"),
+        ("without-lessons", "t-oom-server-gpu0"),
+        ("with-lessons", "t-oom-server-gpu0"),
+    }
+    assert lessons.is_dir() and list(lessons.glob("*.md")) == []
+    results = (tmp_path / "learning.md").read_text(encoding="utf-8")
+    assert results.index("Without lessons") < results.index("With lessons")
+    assert not (tmp_path / "results.md").exists()  # the dev and test results are left as they are
