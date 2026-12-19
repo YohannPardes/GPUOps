@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -17,6 +17,7 @@ from typing import get_args
 
 import httpx
 from fastapi import FastAPI
+from qdrant_client import QdrantClient
 
 from gpuops.actions.service import ActionHandler, ActionService
 from gpuops.agent.agent import Agent
@@ -24,6 +25,7 @@ from gpuops.agent.desk import IncidentDesk
 from gpuops.agent.tools import Backend
 from gpuops.api.app import create_app
 from gpuops.api.services import Services
+from gpuops.config import AppConfig
 from gpuops.decisions.base import DecisionModel
 from gpuops.decisions.fallback import FallbackDecisions
 from gpuops.decisions.jev import JevDecisionModel
@@ -45,19 +47,27 @@ from gpuops.domain.agent import AgentLimits
 from gpuops.domain.decisions import Answerer, DecisionRoutes
 from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
-from gpuops.domain.monitoring import Anomaly
+from gpuops.domain.monitoring import Anomaly, Severity
 from gpuops.domain.notifications import Notification
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.fleet.cloud.burst import CloudBurst
 from gpuops.fleet.cloud.planner import BurstPlanner
+from gpuops.fleet.cloud.simulated import SimulatedProvider
 from gpuops.fleet.state import FleetState
 from gpuops.guard import attempt
 from gpuops.knowledge.chunker import Chunker
+from gpuops.knowledge.converters.base import DocumentConverter
+from gpuops.knowledge.converters.process import ProcessConverter
 from gpuops.knowledge.converters.text import TextConverter
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.knowledge_base import KnowledgeBase
+from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
+from gpuops.knowledge.qdrant_store import QdrantVectorStore
 from gpuops.knowledge.vector_store import VectorStore
+from gpuops.llm.anthropic import DEFAULT_MODEL as ANTHROPIC_MODEL
+from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.fallback import FallbackLlm
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 from gpuops.llm.ollama import OllamaProvider
 from gpuops.llm.openai_compat import OpenAICompatProvider
@@ -68,6 +78,8 @@ from gpuops.node_agent.sources.nvml import NvmlSource
 from gpuops.node_agent.sources.replay import ReplaySource
 from gpuops.node_agent.sources.ssh import SshSource, ssh_runner
 from gpuops.notify.base import Notifier
+from gpuops.notify.ntfy import NtfyNotifier
+from gpuops.notify.router import NotificationRouter
 from gpuops.scheduler.placement import BestFitPlacement
 from gpuops.scheduler.scheduler import Scheduler
 from gpuops.storage.sqlite import (
@@ -79,6 +91,7 @@ from gpuops.storage.sqlite import (
     SqliteRuleStore,
 )
 from gpuops.telegram.bot import Api, TelegramBot
+from gpuops.telegram.bot_api import TelegramBotApi
 from gpuops.telegram.transport import ChatTransport
 
 TELEMETRY_RETENTION = timedelta(days=7)  # raw samples older than this are deleted
@@ -103,6 +116,8 @@ class Dependencies:
     # and "rules"; an answerer given here replaces the one it would add. DecisionRoutes chains them per need.
     answerers: dict[Answerer, DecisionModel]
     cloud_providers: dict[str, CloudProvider] = field(default_factory=dict)
+    converter: DocumentConverter = field(default_factory=TextConverter)  # how the knowledge base reads documents
+    chat_bot: "ChatBot | None" = None  # also a channel of notifier; the entry point runs its loop
 
 
 @dataclass
@@ -110,6 +125,50 @@ class System:
     api: FastAPI
     tick: Callable[[], None]  # one cycle: rules, investigations, placement, approved actions
     decisions: dict[str, DecisionModel]  # one chain per need of DecisionRoutes: "fast", "cheap", "quality", ...
+
+
+def build_dependencies(config: AppConfig, fleet: FleetConfig, env: Mapping[str, str]) -> Dependencies:
+    """The real implementations: the LLM from the environment (llm_from_env), ntfy when NTFY_TOPIC_URL is set,
+    embeddings and Qdrant from config.knowledge (EMBEDDINGS_API_KEY if the API needs one), Docling in a worker
+    process when config.knowledge.docling, the simulated cloud provider when fleet.yaml enables it, the answerers
+    that need settings (answerers_from_env), and the Telegram chat bot when TELEGRAM_BOT_TOKEN and
+    TELEGRAM_ADMIN_CHAT_ID are set: it talks to this control plane's own API and gets every notification."""
+    kb = config.knowledge
+    embedder = OpenAICompatEmbedder(
+        kb.embeddings_url, kb.embeddings_model, kb.dimension, api_key=env.get("EMBEDDINGS_API_KEY", "EMPTY")
+    )
+    qdrant = QdrantClient(location=":memory:") if kb.qdrant_url == ":memory:" else QdrantClient(url=kb.qdrant_url)
+    channels: list[tuple[Notifier, Severity]] = []
+    if topic := env.get("NTFY_TOPIC_URL"):
+        channels.append((NtfyNotifier(topic, env.get("NTFY_TOKEN")), "critical"))
+    bot = None
+    if (token := env.get("TELEGRAM_BOT_TOKEN")) and (admin := env.get("TELEGRAM_ADMIN_CHAT_ID")):
+        api = control_plane_client(f"http://127.0.0.1:{config.server.port}", config.agent)
+        bot = build_bot(TelegramBotApi(token), api, int(admin), question_workers=BOT_QUESTION_WORKERS)
+        channels.append((bot, "info"))
+    simulated = fleet.cloud.providers.get("simulated")
+    return Dependencies(
+        llm=llm_from_env(env),
+        notifier=NotificationRouter(channels),
+        embedder=embedder,
+        vector_store=QdrantVectorStore(qdrant, kb.collection, kb.dimension),
+        clock=lambda: datetime.now(UTC),
+        answerers=answerers_from_env(env),
+        cloud_providers=(
+            {"simulated": SimulatedProvider(simulated.offers, fleet.gpu_models)}
+            if simulated and simulated.enabled
+            else {}
+        ),
+        converter=_docling() if kb.docling else TextConverter(),
+        chat_bot=bot,
+    )
+
+
+def _docling() -> DocumentConverter:
+    """Docling in its worker process. Imported here: it is an optional group, and slow to import."""
+    from gpuops.knowledge.converters.docling import DoclingConverter
+
+    return ProcessConverter(DoclingConverter)
 
 
 def build_system(
@@ -136,7 +195,7 @@ def build_system(
     actions = ActionService(SqliteActionStore(db_path), deps.notifier, handlers, clock)
 
     reserve = fleet.defaults.vram_reserve_gb
-    knowledge = KnowledgeBase(TextConverter(), Chunker(CHUNK_CHARS), deps.embedder, deps.vector_store, TOP_K)
+    knowledge = KnowledgeBase(deps.converter, Chunker(CHUNK_CHARS), deps.embedder, deps.vector_store, TOP_K)
     ledger = TokenLedger(limits.daily_tokens, clock)  # one daily cap for every LLM call
     backend = Backend(
         metrics=metrics,
@@ -284,11 +343,18 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
 
 
 def llm_from_env(env: Mapping[str, str]) -> LlmProvider:
-    """LLM_PROVIDER picks the chat model: "ollama" (OLLAMA_URL, OLLAMA_MODEL) or "hosted" (LLM_MODEL, LLM_API_KEY,
-    optional LLM_BASE_URL for any OpenAI-compatible API). Hosted is the default. ValueError for anything else."""
-    provider = env.get("LLM_PROVIDER", "hosted")
-    if provider == "ollama":
-        return OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"])
-    if provider == "hosted":
-        return OpenAICompatProvider(env["LLM_MODEL"], env["LLM_API_KEY"], env.get("LLM_BASE_URL"))
-    raise ValueError(f"LLM_PROVIDER must be 'ollama' or 'hosted', not {provider!r}")
+    """Every LLM the environment configures, tried in this order for each call: Claude (ANTHROPIC_API_KEY, optional
+    ANTHROPIC_MODEL), any OpenAI-compatible API (LLM_MODEL, LLM_API_KEY, optional LLM_BASE_URL), then Ollama
+    (OLLAMA_URL, OLLAMA_MODEL). ValueError when none is configured."""
+    llms: list[LlmProvider] = []
+    if key := env.get("ANTHROPIC_API_KEY"):
+        llms.append(AnthropicProvider(key, env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL))
+    if env.get("LLM_MODEL") and env.get("LLM_API_KEY"):
+        llms.append(OpenAICompatProvider(env["LLM_MODEL"], env["LLM_API_KEY"], env.get("LLM_BASE_URL") or None))
+    if env.get("OLLAMA_URL") and env.get("OLLAMA_MODEL"):
+        llms.append(OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"]))
+    if not llms:
+        raise ValueError(
+            "no LLM configured: set ANTHROPIC_API_KEY, LLM_MODEL and LLM_API_KEY, or OLLAMA_URL and OLLAMA_MODEL"
+        )
+    return llms[0] if len(llms) == 1 else FallbackLlm(llms)

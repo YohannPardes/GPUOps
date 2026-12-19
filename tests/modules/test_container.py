@@ -1,5 +1,7 @@
-"""The composition root's own pieces: decision chains per need, the answerers picked from env, and the chat bot
-as the entry point runs it. The rest of build_system is covered by the system tests."""
+"""The composition root's own pieces: the real dependencies picked from config.yaml, fleet.yaml and the environment,
+decision chains per need, the answerers picked from env, and the chat bot as the entry point runs it. The rest of
+build_system is covered by the system tests. Building the real dependencies needs no network; only the Docling case,
+which loads models, is opt-in."""
 
 import threading
 from pathlib import Path
@@ -9,10 +11,12 @@ import httpx
 import pytest
 import yaml
 
+from gpuops.config import AppConfig
 from gpuops.container import (
     Dependencies,
     answerers_from_env,
     build_bot,
+    build_dependencies,
     build_system,
     control_plane_client,
     decision_chains,
@@ -22,16 +26,23 @@ from gpuops.decisions.rules import RuleDecisions
 from gpuops.domain.agent import AgentLimits, Budget
 from gpuops.domain.decisions import Answerer, DecisionRoutes, Question, YesNo
 from gpuops.domain.fleet import FleetConfig
+from gpuops.domain.knowledge import Chunk, DocMetadata
 from gpuops.domain.notifications import Notification
+from gpuops.fleet.config import load_fleet
 from gpuops.knowledge.vector_store import InMemoryVectorStore
 from gpuops.telegram.transport import Button
 from tests.fakes import ChatUser, FakeClock, FakeControlPlaneApi, FakeLlm, HashEmbedder, UnavailableDecisions
+from tests.modules.test_config import valid
 
 ADMIN = 1001
 WAIT_S = 5  # the most a test waits for another thread; it never sleeps
 BUDGET = Budget(max_tool_calls=4, timeout_s=30, max_tokens=50_000)
 LIMITS = AgentLimits(incident={"info": BUDGET}, question=BUDGET, drafting=BUDGET, daily_tokens=1_000_000)
 FLEET = FleetConfig.model_validate(yaml.safe_load((Path(__file__).parents[1] / "e2e" / "fleet.yaml").read_text()))
+ROOT = Path(__file__).parents[2]
+REAL_FLEET = load_fleet(ROOT / "fleet.yaml")
+ENV = {"ANTHROPIC_API_KEY": "sk-ant-test"}
+DIM = 8
 ASK: dict[str, Question] = {"retry": YesNo(instructions="Should the job be retried?")}
 ASK_WITH_DEFAULT: dict[str, Question] = {"retry": YesNo(instructions="Should the job be retried?", default=False)}
 
@@ -207,3 +218,64 @@ def test_the_control_plane_client_waits_longer_than_a_question_may_take() -> Non
 
     assert client.base_url == httpx.URL("http://control-plane:8000")
     assert client.timeout.read is not None and client.timeout.read > LIMITS.question.timeout_s
+
+
+# Real dependencies
+
+
+def config(**knowledge: object) -> AppConfig:
+    raw = valid()
+    raw["knowledge"] |= {"qdrant_url": ":memory:", "dimension": DIM, "collection": "test"} | knowledge
+    return AppConfig.model_validate(raw)
+
+
+def test_the_knowledge_base_parts_follow_config() -> None:
+    deps = build_dependencies(config(), REAL_FLEET, ENV)
+
+    assert deps.embedder.dimension == DIM
+    meta = DocMetadata(doc_id="rb-1", kind="runbook", source="internal", title="Disk full")
+    deps.vector_store.upsert([Chunk(id="rb-1#0", text="disk full", metadata=meta)], [[1.0] * DIM])
+    assert [h.chunk.id for h in deps.vector_store.search([1.0] * DIM, k=1)] == ["rb-1#0"]
+    assert deps.converter.convert(b"Disk full: free space.", "text/plain")
+
+
+def test_the_simulated_provider_is_there_only_when_fleet_yaml_enables_it() -> None:
+    assert "simulated" in build_dependencies(config(), REAL_FLEET, ENV).cloud_providers
+
+    off = REAL_FLEET.model_copy(deep=True)
+    off.cloud.providers["simulated"].enabled = False
+    assert "simulated" not in build_dependencies(config(), off, ENV).cloud_providers
+
+
+def test_without_ntfy_notifications_go_nowhere_without_failing() -> None:
+    deps = build_dependencies(config(), REAL_FLEET, ENV)
+    deps.notifier.notify(Notification(severity="critical", title="GPU hot", text="91 C"))
+
+
+def test_without_any_llm_it_refuses_to_start() -> None:
+    with pytest.raises(ValueError):
+        build_dependencies(config(), REAL_FLEET, {})
+
+
+@pytest.mark.integration  # loads Docling and its models: uv sync --group docling
+def test_docling_reads_pdfs_when_enabled() -> None:
+    deps = build_dependencies(config(docling=True), REAL_FLEET, ENV)
+    pdf = (ROOT / "tests" / "fixtures" / "knowledge" / "runbook_disk_full.pdf").read_bytes()
+    assert deps.converter.convert(pdf, "application/pdf")
+
+
+def test_the_answerers_that_need_settings_come_from_the_environment() -> None:
+    deps = build_dependencies(config(), REAL_FLEET, ENV | {"JEV_DECISION_MODEL_KEY": "k"})
+
+    assert set(deps.answerers) == {"jev"}
+
+
+TELEGRAM = {"TELEGRAM_BOT_TOKEN": "123:abc", "TELEGRAM_ADMIN_CHAT_ID": str(ADMIN)}
+
+
+def test_the_chat_bot_is_there_when_its_token_and_admin_chat_are_set() -> None:
+    assert build_dependencies(config(), REAL_FLEET, ENV | TELEGRAM).chat_bot is not None
+
+
+def test_without_telegram_settings_there_is_no_chat_bot() -> None:
+    assert build_dependencies(config(), REAL_FLEET, ENV | {"TELEGRAM_BOT_TOKEN": "123:abc"}).chat_bot is None
