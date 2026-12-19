@@ -1,7 +1,11 @@
 """Loading a folder of business documents (runbooks, policies, manuals) into the knowledge base."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 from gpuops.domain.knowledge import DocKind, DocMetadata
 from gpuops.knowledge.converters.base import ConversionError, UnsupportedMediaType
@@ -30,20 +34,34 @@ def ingest_folder(knowledge: KnowledgeBase, folder: Path, default_kind: DocKind 
     """Ingests every file under `folder` with a known extension, in path order, and skips the rest.
     A file's doc id is its path under the folder without the extension, so ingesting it again replaces it.
     Its kind comes from its name (policy-*, profile-*), else default_kind. Its title is the first line of a text
-    file, else the file name. A file that can't be converted is reported in its result, and the others go on."""
+    file, else the file name. A text file may start with YAML front matter (between --- lines) whose title, kind,
+    source, version and url win over those; the front matter itself is not ingested.
+    A file that can't be converted is reported in its result, and the others go on."""
     results = []
     for path in sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix.lower() in MEDIA_TYPES):
         doc_id = path.relative_to(folder).with_suffix("").as_posix()
         media_type = MEDIA_TYPES[path.suffix.lower()]
         data = path.read_bytes()
-        meta = DocMetadata(
-            doc_id=doc_id, kind=_kind(path.stem, default_kind), source="internal", title=_title(path, data, media_type)
-        )
+        front: dict[str, Any] = {}
+        if media_type == "text/plain":
+            front, data = _front_matter(data)
+        fields = {"kind": _kind(path.stem, default_kind), "source": "internal", "title": _title(path, data, media_type)}
+        fields |= {k: str(front[k]) for k in ("title", "kind", "source", "version", "url") if front.get(k)}
+        meta = DocMetadata(doc_id=doc_id, **fields)
         try:
             results.append(FileResult(path, doc_id, knowledge.ingest(data, media_type, meta)))
         except (UnsupportedMediaType, ConversionError) as exc:
             results.append(FileResult(path, doc_id, error=f"{type(exc).__name__}: {exc}"))
     return results
+
+
+def _front_matter(data: bytes) -> tuple[dict[str, Any], bytes]:
+    """The YAML front matter of a text file and the text after it; no front matter gives {} and the text as is."""
+    match = re.match(rb"---\r?\n(.*?)\r?\n---\r?\n", data, re.DOTALL)
+    if not match:
+        return {}, data
+    front = yaml.safe_load(match.group(1))
+    return (front if isinstance(front, dict) else {}), data[match.end() :]
 
 
 def _kind(stem: str, default: DocKind) -> DocKind:

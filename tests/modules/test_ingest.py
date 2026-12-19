@@ -54,6 +54,19 @@ def test_it_ingests_the_folder_into_the_configured_knowledge_base(
     assert "rb-disk" in capsys.readouterr().out
 
 
+def test_it_ingests_every_folder_given(config_file: Path, tmp_path: Path) -> None:
+    (runbooks := tmp_path / "runbooks").mkdir()
+    (runbooks / "rb-disk.md").write_text("Disk full\n\nFree space on /var/log.")
+    (manuals := tmp_path / "knowledge").mkdir()
+    (manuals / "nvidia-smi.md").write_text("nvidia-smi\n\nShows the GPU temperature.")
+    build = Builder()
+
+    status = main([str(runbooks), str(manuals), "--config", str(config_file)], env={}, build=build)
+
+    assert status == 0
+    assert {h.chunk.metadata.doc_id for h in build.kb.search("x", k=10)} == {"rb-disk", "nvidia-smi"}
+
+
 def test_the_kind_option_sets_the_kind_of_unprefixed_files(config_file: Path, tmp_path: Path) -> None:
     (folder := tmp_path / "docs").mkdir()
     (folder / "manual.md").write_text("Manual\n\nHow to use the cluster.")
