@@ -240,7 +240,8 @@ class FakeLlm(LlmProvider):
     """An LLM for contract tests. `answers` are what it says when asked for structured output.
     With keeps_calling_tools it never concludes, to exercise the agent's budget. `calls` counts every call.
     Module tests may also give a script of (tool name, args) calls it makes first, and the tokens each reply uses.
-    With down, every call fails like an unreachable provider. `last_prompt` is what it was last given."""
+    With down, every call fails like an unreachable provider. `last_prompt` is what it was last given.
+    `timeouts` holds the timeout_s each chat model was asked for, in order."""
 
     def __init__(
         self,
@@ -252,6 +253,7 @@ class FakeLlm(LlmProvider):
     ) -> None:
         self._counter = _Counter()
         self._inbox = _Inbox()
+        self.timeouts: list[float | None] = []
         self._model = _ContractChatModel(
             answers=answers or [],
             keeps_calling_tools=keeps_calling_tools,
@@ -271,7 +273,8 @@ class FakeLlm(LlmProvider):
     def last_prompt(self) -> list[BaseMessage]:
         return self._inbox.messages
 
-    def chat_model(self) -> BaseChatModel:
+    def chat_model(self, timeout_s: float | None = None) -> BaseChatModel:
+        self.timeouts.append(timeout_s)
         return self._model
 
 

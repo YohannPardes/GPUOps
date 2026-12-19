@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from itertools import count
 from pathlib import Path
 from typing import get_args
@@ -37,11 +38,13 @@ from gpuops.domain.agent import AgentLimits
 from gpuops.domain.decisions import Answerer, DecisionRoutes
 from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
+from gpuops.domain.monitoring import Anomaly
 from gpuops.domain.notifications import Notification
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.fleet.cloud.burst import CloudBurst
 from gpuops.fleet.cloud.planner import BurstPlanner
 from gpuops.fleet.state import FleetState
+from gpuops.guard import attempt
 from gpuops.knowledge.chunker import Chunker
 from gpuops.knowledge.converters.text import TextConverter
 from gpuops.knowledge.embedder import Embedder
@@ -137,22 +140,26 @@ def build_system(
     planner = BurstPlanner(scheduler, burst, actions)
     investigated = {j.id for j in scheduler.jobs("failed")}  # failures from before this start are not redone
 
-    def tick() -> None:
-        state.refresh()  # node status first: monitoring and placement read it
+    def check() -> list[Anomaly]:
         placements = [j.placement for j in scheduler.jobs("running") if j.placement]
         busy = {(p.node_id, i) for p in placements if p.node_id for i in p.gpu_indices}  # rules "while a job runs"
-        to_investigate = {r.id for r in rules.list() if r.action == "investigate"}
-        for anomaly in monitor.check(busy):
+        return monitor.check(busy)
+
+    def tick() -> None:
+        # Each step is attempted on its own, so one that fails (a store, a provider, a bug) never stops the others.
+        attempt("refreshing node status", state.refresh)  # first: monitoring and placement read it
+        to_investigate = {r.id for r in attempt("reading rules", rules.list) or [] if r.action == "investigate"}
+        for anomaly in attempt("checking rules", check) or []:
             if anomaly.rule_id in to_investigate:
-                desk.investigate(anomaly)
-        for job in scheduler.jobs("failed"):
+                attempt(f"investigating {anomaly.rule_id} on {anomaly.node_id}", partial(desk.investigate, anomaly))
+        for job in attempt("reading failed jobs", lambda: scheduler.jobs("failed")) or []:
             if job.id not in investigated:
                 investigated.add(job.id)
-                desk.investigate(job)
-        actions.run_approved()
-        scheduler.cycle(state.gpu_states(), reserve)
-        planner.plan()
-        metrics.prune(clock() - TELEMETRY_RETENTION)
+                attempt(f"investigating failed job {job.id}", partial(desk.investigate, job))
+        attempt("running approved actions", actions.run_approved)
+        attempt("placing jobs", lambda: scheduler.cycle(state.gpu_states(), reserve))
+        attempt("planning cloud nodes", planner.plan)
+        attempt("pruning telemetry", lambda: metrics.prune(clock() - TELEMETRY_RETENTION))
 
     services = Services(state, scheduler, rules, actions, incidents, desk, agent, collector_token, clock)
     return System(create_app(services), tick)

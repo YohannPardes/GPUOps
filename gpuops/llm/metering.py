@@ -52,8 +52,8 @@ class MeteredLlm(LlmProvider):
         self._inner = inner
         self._meter = _Meter(ledger)
 
-    def chat_model(self) -> BaseChatModel:
-        model = self._inner.chat_model()
+    def chat_model(self, timeout_s: float | None = None) -> BaseChatModel:
+        model = self._inner.chat_model(timeout_s)
         callbacks = model.callbacks if isinstance(model.callbacks, list) else []
         # A copy, so the inner provider's model (which it may cache) isn't changed.
         return model.model_copy(update={"callbacks": [*callbacks, self._meter]})

@@ -139,6 +139,25 @@ def test_the_run_stops_when_its_time_is_up() -> None:
     assert llm.calls == 2 + 1  # two 20 s calls pass 30 s, then the conclusion
 
 
+def test_no_model_call_may_wait_past_the_time_left_in_the_run() -> None:
+    llm = FakeLlm(answers=[{"healthy": True}], script=script("slow"))
+
+    run(llm, budget=BUDGET.model_copy(update={"timeout_s": 30}))
+
+    *loop, conclusion = llm.timeouts
+    assert loop == [30, 10]  # 20 s went to the slow tool
+    assert conclusion is not None and 0 < conclusion
+
+
+def test_a_run_whose_time_is_up_still_gets_time_to_conclude() -> None:
+    llm = FakeLlm(answers=[{"healthy": True}], script=script(*["slow"] * 10))
+
+    verdict, _ = run(llm, budget=BUDGET.model_copy(update={"max_tool_calls": 100, "timeout_s": 30}))
+
+    assert verdict == Verdict(healthy=True)
+    assert all(t is not None and t > 0 for t in llm.timeouts)
+
+
 def test_the_run_stops_when_its_tokens_are_spent() -> None:
     llm = FakeLlm(script=lookups(10), tokens_per_call=400)
 

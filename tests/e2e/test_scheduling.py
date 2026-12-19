@@ -1,5 +1,6 @@
 """Jobs are placed by free VRAM across the fleet; renting a cloud GPU only happens after approval. No LLM involved."""
 
+from gpuops.api.schemas import JobView
 from tests.e2e.conftest import FLEET, MakeE2E
 
 LOCAL_FREE_GB = FLEET.gpu_models["rtx-5090"].vram_gb - FLEET.defaults.vram_reserve_gb  # 30
@@ -70,3 +71,19 @@ def test_a_cloud_job_over_its_cost_cap_is_rejected_without_asking(make_e2e: Make
     assert e2e.job(job.id).status == "rejected"
     assert e2e.actions() == []
     assert [n for n in e2e.notifier.sent if n.action_ids] == []
+
+
+def test_the_job_list_comes_in_pages_in_the_order_jobs_are_offered_a_gpu(make_e2e: MakeE2E) -> None:
+    e2e = make_e2e()
+    submitted = [e2e.submit(name=f"job-{i}", estimated_vram_gb=4) for i in range(5)]  # same importance: oldest first
+
+    def page(**params: int) -> list[str]:
+        response = e2e.client.get("/api/jobs", params=params)
+        assert response.status_code == 200, response.text
+        return [JobView.model_validate(j).id for j in response.json()]
+
+    assert page() == [j.id for j in submitted]
+    assert page(limit=2) + page(limit=2, offset=2) + page(limit=2, offset=4) == page()
+    assert page(offset=5) == []
+    assert e2e.client.get("/api/jobs", params={"limit": 0}).status_code == 422
+    assert e2e.client.get("/api/jobs", params={"offset": -1}).status_code == 422

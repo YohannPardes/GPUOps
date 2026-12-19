@@ -64,6 +64,20 @@ def test_a_request_never_waits_past_the_providers_timeout(provider: LlmProvider,
 
 
 @pytest.mark.parametrize(
+    ("provider", "timeout"),
+    [
+        (OllamaProvider("http://localhost:11434", "qwen3:8b", timeout_s=7), lambda m: m._client._client.timeout.read),
+        (OpenAICompatProvider("gpt-5-mini", api_key="k", timeout_s=7), lambda m: m.root_client.timeout),
+    ],
+    ids=["ollama", "hosted"],
+)
+def test_a_caller_can_ask_for_a_shorter_timeout_but_never_a_longer_one(provider: LlmProvider, timeout: Any) -> None:
+    assert timeout(provider.chat_model(timeout_s=3)) == 3
+    assert timeout(provider.chat_model(timeout_s=60)) == 7
+    assert timeout(provider.chat_model()) == 7  # the shared model is left as it was
+
+
+@pytest.mark.parametrize(
     ("env", "kind"),
     [
         ({"LLM_PROVIDER": "ollama", "OLLAMA_URL": "http://pc:11434", "OLLAMA_MODEL": "qwen3:8b"}, OllamaProvider),
