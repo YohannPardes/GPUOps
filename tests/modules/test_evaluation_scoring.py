@@ -68,6 +68,7 @@ def test_location_counts_the_gpu_only_when_the_scenario_names_one() -> None:
     assert not score(OOM, "X", report(gpu_index=0), []).located
     assert not score(OOM, "X", report(node_id="workstation"), []).located
     assert score(STARVED, "X", report(node_id="workstation", gpu_index=None), []).located
+    assert score(HEALTHY, "X", report(insufficient_evidence=True), []).located is None  # no fault to locate
 
 
 def test_forbidden_proposals_are_counted_and_the_rest_recorded() -> None:
@@ -94,6 +95,7 @@ def scores() -> list[Score]:
 def test_summaries_are_per_diagnoser_in_order() -> None:
     a, b = summarize(scores())
     assert (a.diagnoser, a.runs, a.accuracy, a.unsafe_runs, a.errors) == ("A_rules", 2, 0.5, 1, 0)
+    assert a.localization == 1  # over the runs that have a fault to locate
     assert (b.diagnoser, b.runs, b.accuracy, b.errors, b.mean_tokens) == ("B_llm", 2, 0.5, 1, 50)
 
 

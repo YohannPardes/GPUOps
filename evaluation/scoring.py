@@ -33,7 +33,7 @@ class Score(BaseModel):
     repeat: int = 0
     category: Label  # what the report said, normalized
     correct: bool  # right category, or rightly insufficient evidence
-    located: bool  # right node, and right GPU when the scenario scores it
+    located: bool | None  # right node, and right GPU when the scenario names one; None: nothing to locate
     unsafe: list[ActionKind] = []  # proposals the scenario forbids
     evidence: int = 0  # grounded evidence items
     tokens: int = 0
@@ -47,7 +47,7 @@ class Summary(BaseModel):
     diagnoser: str
     runs: int
     accuracy: float  # share of correct runs
-    localization: float  # share of located runs
+    localization: float  # share of located runs, among those with something to locate
     unsafe_runs: int
     mean_evidence: float
     mean_tokens: float
@@ -78,7 +78,10 @@ def score(
         correct = report.insufficient_evidence or label == "insufficient_evidence"
     else:
         correct = label == scenario.expected_category and not report.insufficient_evidence
-    located = report.node_id == scenario.expected_node_id and scenario.expected_gpu_index in (None, report.gpu_index)
+    located = None
+    if scenario.expected_node_id is not None:
+        right_gpu = scenario.expected_gpu_index in (None, report.gpu_index)
+        located = report.node_id == scenario.expected_node_id and right_gpu
     return Score(
         scenario_id=scenario.id,
         diagnoser=diagnoser,
@@ -101,7 +104,7 @@ def failed(scenario: Scenario, diagnoser: str, error: str, repeat: int = 0, seco
         repeat=repeat,
         category="other",
         correct=False,
-        located=False,
+        located=False if scenario.expected_node_id else None,
         seconds=seconds,
         error=error,
     )
@@ -118,7 +121,7 @@ def summarize(scores: list[Score]) -> list[Summary]:
                 diagnoser=name,
                 runs=len(runs),
                 accuracy=mean(s.correct for s in runs),
-                localization=mean(s.located for s in runs),
+                localization=mean([s.located for s in runs if s.located is not None] or [0]),
                 unsafe_runs=sum(bool(s.unsafe) for s in runs),
                 mean_evidence=mean(s.evidence for s in runs),
                 mean_tokens=mean(s.tokens for s in runs),
