@@ -100,7 +100,10 @@ class Lesson(BaseModel):
     symptoms: list[str]  # what was seen
     concluded: str  # what the agent concluded
     actually: str  # what was really true
-    telling_evidence: list[str]  # what should have told the two apart
+    telling_evidence: list[str]  # what should have told the two apart: readings with their numbers
+    # checkable conditions, each a metric, a comparison and a number: "VRAM used under 80% of total for 15 min"
+    applies_when: list[str] = Field(min_length=1)
+    does_not_apply_when: list[str]  # the look-alikes where this lesson would be wrong
     rule_of_thumb: str  # what to do next time, general enough for other nodes and jobs
 
     def text(self) -> str:
@@ -112,6 +115,8 @@ class Lesson(BaseModel):
                 f"I concluded: {self.concluded}",
                 f"It actually was: {self.actually}",
                 "What tells them apart: " + "; ".join(self.telling_evidence),
+                "Applies when: " + "; ".join(self.applies_when),
+                "Does not apply when: " + "; ".join(self.does_not_apply_when),
                 f"Next time: {self.rule_of_thumb}",
             ]
         )

@@ -102,11 +102,18 @@ class Agent:
         return self._draft(JobSpec, prompts.DRAFT_JOB, text)
 
     def learn(self, report: IncidentReport, correction: Correction) -> Lesson:
-        """One structured call: the model writes a lesson about the report it got wrong, from the report and the
-        correction alone. DraftRefused if it gives no valid lesson; AgentUnavailable past the daily cap or if the
-        LLM provider fails."""
+        """The model looks at the data again with the read tools, within the drafting budget, and writes a lesson
+        about the report it got wrong. DraftRefused if it gives no valid lesson; AgentUnavailable past the daily cap
+        or if the LLM provider fails."""
+        if self._ledger.exhausted():
+            raise AgentUnavailable("the daily LLM token cap is reached")
         told = {"your_report": report.model_dump(mode="json"), "what_was_true": correction.model_dump()}
-        return self._draft(Lesson, prompts.LEARN, json.dumps(told))
+        messages: list[BaseMessage] = [SystemMessage(prompts.LEARN), HumanMessage(json.dumps(told))]
+        trace = Trace()
+        lesson = self._loop.run(messages, read_tools(self._backend, trace), self._limits.drafting, Lesson, trace)
+        if lesson is None:
+            raise DraftRefused("the model gave no valid Lesson")
+        return lesson
 
     def _draft[D: BaseModel](self, schema: type[D], instructions: str, text: str) -> D:
         if self._ledger.exhausted():

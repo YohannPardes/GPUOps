@@ -65,22 +65,27 @@ The results land in `results/results.md` (the summary table and a per-scenario m
 ## Can the LLM help itself? The learning experiment
 
 ```bash
-uv run --env-file .env python -m evaluation --configs A B C D --learning --repeats 2
+uv run --env-file .env python -m evaluation --configs A B C D --learning --learn-on-dev --repeats 3
 ```
 
 On one set (the held-out test set by default, `--sets dev` for the other), the LLM learns from its own mistakes:
 
 1. Every other scenario (1st, 3rd, ...) is diagnosed. For each wrong report of B, C or D, the agent writes a lesson
-   (`Agent.learn`) from its report and the scenario's truth (label and description): the symptoms, what it concluded,
-   what was true, and the evidence that should have told them apart. Nobody writes or edits them by hand.
+   (`Agent.learn`) from its report and the scenario's truth (label and description). It first looks at the case's
+   telemetry again with the read tools, then fills in: the readings that should have told its conclusion and the
+   truth apart, `applies_when` (at least one checkable condition with a metric and a number), `does_not_apply_when`
+   (the look-alikes) and a rule of thumb. Nobody writes or edits them by hand. With `--learn-on-dev`, every dev
+   scenario is learned on as well; dev is then never scored.
 2. The other scenarios (2nd, 4th, ...) are scored without lessons, then again with the lessons in the knowledge base.
    Alternating, rather than first half and last half, gives both halves false alarms and memory leaks.
 
 The lessons are LLM-made, so they live apart from the factual runbooks of `knowledge/`: as `.md` files in
-`lessons/<set>/` (`--lessons-dir`), emptied at the start of each run, and ingested as `kind="lesson"`. C sees up to
+`lessons/<set>/` (`--lessons-dir`), named `lesson-01.md`, ... so the model never sees a scenario name, emptied at the start of each run, and ingested as `kind="lesson"`. C sees up to
 two lessons on top of its knowledge hits; D finds them with `search_knowledge(kind="lesson")`. A writes none and uses
 none, so it is the control. Results go to `results/learning.md` and `results/learning.jsonl`; `results.md` is left
-as it is. Compare the "Without lessons" and "With lessons" tables: they are the same scenarios.
+as it is. Compare the "Without lessons" and "With lessons" tables: they are the same scenarios. The agent's verdicts
+vary between runs (3 of 16 test scenarios flipped between two runs of the same code), so use 3 or more repeats and
+read a change of one or two scenarios as noise.
 
 ## What the rules baseline already shows
 

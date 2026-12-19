@@ -20,6 +20,8 @@ LESSON: dict[str, Any] = {
     "concluded": "CUDA out of memory",
     "actually": "a healthy machine",
     "telling_evidence": ["VRAM well under the total", "no failed job"],
+    "applies_when": ["VRAM used under 80% of total", "no failed job"],
+    "does_not_apply_when": ["a job failed with CUDA out of memory"],
     "rule_of_thumb": "with every reading in range and no failed job, say insufficient evidence",
 }
 
@@ -43,7 +45,7 @@ def test_a_lesson_is_written_for_each_wrong_llm_report(tmp_path: Path) -> None:
     run([PromptDiagnoser(llm, use_knowledge=False), RulesDiagnoser()], SOME, case_maker(), on_wrong=write)
 
     [lesson] = tmp_path.glob("*.md")
-    assert "healthy" in lesson.name and "B_llm" in lesson.name
+    assert lesson.name == "lesson-01.md"  # the model sees the doc id: it names no scenario
     assert lesson.read_text(encoding="utf-8").splitlines()[0].endswith(LESSON["title"])
 
 
@@ -85,6 +87,31 @@ def test_the_scored_half_runs_without_then_with_the_lessons(tmp_path: Path) -> N
         (PHASES[1], "healthy-idle-server"),
         (PHASES[2], "healthy-idle-server"),
     ]
-    assert [p.name for p in lessons.glob("*.md")] == ["healthy-C_llm_rag.md"]  # the stale one is gone
+    assert [p.name for p in lessons.glob("*.md")] == ["lesson-01.md"]  # the stale one is gone
     [hit] = knowledge.search("healthy machine", filters={"kind": "lesson"})
-    assert hit.chunk.metadata.doc_id == "healthy-C_llm_rag"
+    assert hit.chunk.metadata.doc_id == "lesson-01"
+
+
+def test_lessons_can_also_come_from_other_scenarios_never_scored(tmp_path: Path) -> None:
+    knowledge = corpus()
+    lessons = tmp_path / "lessons"
+    llm = always_oom()
+    scenarios = [SCENARIOS["oom-workstation"], SCENARIOS["healthy-idle-server"]]
+
+    scores = experiment(
+        [PromptDiagnoser(llm, use_knowledge=True)],
+        scenarios,
+        make_cases(FLEET, knowledge, tmp_path / "cases"),
+        knowledge,
+        lesson_writer(llm, LIMITS, lessons),
+        lessons,
+        also_learn_on=[SCENARIOS["healthy"]],
+    )
+
+    assert [(s.split, s.scenario_id) for s in scores] == [
+        (PHASES[0], "healthy"),
+        (PHASES[0], "oom-workstation"),
+        (PHASES[1], "healthy-idle-server"),
+        (PHASES[2], "healthy-idle-server"),
+    ]
+    assert len(list(lessons.glob("*.md"))) == 1
