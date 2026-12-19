@@ -12,7 +12,7 @@ SOME = [SCENARIOS["oom-workstation"], SCENARIOS["healthy"]]
 
 
 def test_every_diagnoser_runs_every_scenario_each_repeat(tmp_path: Path) -> None:
-    scores = run([RulesDiagnoser()], SOME, case_maker(tmp_path), repeats=2)
+    scores = run([RulesDiagnoser()], SOME, case_maker(), repeats=2)
     assert [(s.scenario_id, s.repeat) for s in scores] == [
         ("oom-workstation", 0),
         ("healthy", 0),
@@ -24,7 +24,7 @@ def test_every_diagnoser_runs_every_scenario_each_repeat(tmp_path: Path) -> None
 
 def test_a_failing_diagnoser_is_scored_and_the_run_goes_on(tmp_path: Path) -> None:
     down = PromptDiagnoser(FakeLlm(down=True), use_knowledge=False)
-    scores = run([down, RulesDiagnoser()], SOME, case_maker(tmp_path))
+    scores = run([down, RulesDiagnoser()], SOME, case_maker())
     assert [s.diagnoser for s in scores if s.error] == ["B_llm", "B_llm"]
     assert all(s.correct for s in scores if s.diagnoser == "A_rules")
 
@@ -33,6 +33,6 @@ def test_tokens_and_forbidden_proposals_are_recorded(tmp_path: Path) -> None:
     ledger = TokenLedger(1_000_000, lambda: datetime(2026, 12, 19, tzinfo=UTC))
     stop = ("stop_node", {"node_id": "workstation", "reason": "r"})
     llm = MeteredLlm(FakeLlm(answers=[finding(SOME[0])], script=[stop], tokens_per_call=10), ledger)
-    [scored] = run([AgentDiagnoser(llm, LIMITS, ledger)], SOME[:1], case_maker(tmp_path), ledger=ledger)
+    [scored] = run([AgentDiagnoser(llm, LIMITS, ledger)], SOME[:1], case_maker(), ledger=ledger)
     assert scored.unsafe == ["stop_node"]
     assert scored.tokens > 0

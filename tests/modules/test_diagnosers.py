@@ -68,7 +68,7 @@ def make_diagnoser(request: pytest.FixtureRequest) -> MakeDiagnoser:
 
 @pytest.fixture
 def make_case(tmp_path: Path) -> Callable[[str], Case]:
-    maker = case_maker(tmp_path)
+    maker = case_maker()
     return lambda scenario_id: maker(SCENARIOS[scenario_id])
 
 

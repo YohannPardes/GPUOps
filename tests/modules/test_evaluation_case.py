@@ -8,7 +8,7 @@ from tests.modules.evaluation_world import FLEET, SCENARIOS, case_maker, corpus
 
 
 def test_a_failed_job_is_the_trigger_with_its_placement_and_log(tmp_path: Path) -> None:
-    case = case_maker(tmp_path)(SCENARIOS["oom-second-gpu"])
+    case = case_maker()(SCENARIOS["oom-second-gpu"])
     assert isinstance(case.trigger, Job)
     assert case.trigger.status == "failed"
     assert case.trigger.placement and case.trigger.placement.node_id == "lab-server"
@@ -19,14 +19,14 @@ def test_a_failed_job_is_the_trigger_with_its_placement_and_log(tmp_path: Path) 
 
 
 def test_an_alert_is_the_trigger_otherwise(tmp_path: Path) -> None:
-    case = case_maker(tmp_path)(SCENARIOS["thermal-one-of-two"])
+    case = case_maker()(SCENARIOS["thermal-one-of-two"])
     assert isinstance(case.trigger, Anomaly)
     assert case.trigger.node_id == "lab-server"
     assert case.trigger.started_at == case.now
 
 
 def test_every_node_has_replayed_telemetry_and_a_status_from_its_heartbeat(tmp_path: Path) -> None:
-    case = case_maker(tmp_path)(SCENARIOS["server-offline"])
+    case = case_maker()(SCENARIOS["server-offline"])
     status = {n.id: n.status for n in case.backend.nodes.list()}
     assert status == {n.id: ("offline" if n.id == "lab-server" else "online") for n in FLEET.nodes}
     for node in FLEET.nodes:
@@ -37,7 +37,7 @@ def test_every_node_has_replayed_telemetry_and_a_status_from_its_heartbeat(tmp_p
 
 
 def test_hot_gpu_readings_reach_the_metrics_store(tmp_path: Path) -> None:
-    case = case_maker(tmp_path)(SCENARIOS["thermal-one-of-two"])
+    case = case_maker()(SCENARIOS["thermal-one-of-two"])
     latest = case.backend.metrics.latest("lab-server")
     assert latest is not None
     temps = {g.index: g.temperature_c for g in latest.gpus}

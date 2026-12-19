@@ -1,11 +1,13 @@
 """The evaluation's bundled fleet, scenarios and corpus, with fakes for the embedder, for its module tests."""
 
+import tempfile
 from pathlib import Path
 
 import yaml
 
-from evaluation.case import Case, CaseMaker, build_case, ingest_corpus
-from evaluation.scenario import Scenario, load_scenarios
+from evaluation.case import CaseMaker, ingest_corpus
+from evaluation.case import case_maker as make_cases
+from evaluation.scenario import load_scenarios
 from gpuops.domain.fleet import FleetConfig
 from gpuops.knowledge.chunker import Chunker
 from gpuops.knowledge.converters.text import TextConverter
@@ -24,13 +26,12 @@ def corpus() -> KnowledgeBase:
     return knowledge
 
 
-def case_maker(workdir: Path) -> CaseMaker:
-    knowledge = corpus()
-    made = iter(range(10_000))
+_SHARED: CaseMaker | None = None
 
-    def make(scenario: Scenario) -> Case:
-        folder = workdir / f"case-{next(made)}"
-        folder.mkdir()
-        return build_case(scenario, FLEET, knowledge, folder)
 
-    return make
+def case_maker() -> CaseMaker:
+    """Fresh cases for every test, sharing one recording of each scenario's telemetry across the test session."""
+    global _SHARED
+    if _SHARED is None:
+        _SHARED = make_cases(FLEET, corpus(), Path(tempfile.mkdtemp(prefix="gpuops-eval-")))
+    return _SHARED
