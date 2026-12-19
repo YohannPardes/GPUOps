@@ -668,6 +668,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "qdrant-client" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -695,6 +696,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "qdrant-client", specifier = ">=1.12" },
+    { name = "uvicorn", specifier = ">=0.30" },
 ]
 
 [package.metadata.requires-dev]
@@ -3788,6 +3790,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/3c/df/b6bea7c699e1a1b2f67bc11fb25c030998a773503771297e7b99fc50a19f/uuid_utils-0.20.0-cp315-cp315t-win32.whl", hash = "sha256:d8f0191192c85d9b81ea54f836944c8215d5afd119c1c5c2450fd56b8f7a27ce", size = 179531, upload-time = "2026-11-27T20:26:47.122Z" },
     { url = "https://files.pythonhosted.org/packages/30/cf/160031bc74a38aededf094ab5257bdcaa8845b611b58a5735c1588f5180f/uuid_utils-0.20.0-cp315-cp315t-win_amd64.whl", hash = "sha256:a0995e5623714e6512ae0459ed6c4381ce8c94c28853253da13bde99a668204e", size = 181405, upload-time = "2026-11-27T20:26:48.423Z" },
     { url = "https://files.pythonhosted.org/packages/bf/4f/3b5fca51f9a51c4d6a42ec9777dfafba31f2219a55f4d65c3bf24a3d70e5/uuid_utils-0.20.0-cp315-cp315t-win_arm64.whl", hash = "sha256:96a698dfc6c66893f30dae630b52f333823e92533e9cd0f034a91baaae4b31d0", size = 178793, upload-time = "2026-11-27T20:26:49.751Z" },
+]
+
+[[package]]
+name = "uvicorn"
+version = "0.58.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "h11" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", hash = "sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f", size = 119380, upload-time = "2026-12-16T10:15:27.532Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", hash = "sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e", size = 89603, upload-time = "2026-12-16T10:15:26.102Z" },
 ]
 
 [[package]]
