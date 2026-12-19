@@ -13,12 +13,12 @@ def ground[G: Grounded](conclusion: G, trace: Trace) -> G:
     short, or a conclusion left without evidence, is insufficient evidence with low confidence."""
     sources = trace.tools_called | trace.docs_retrieved
     evidence = [e for e in conclusion.evidence if e.source in sources]
-    insufficient = conclusion.insufficient_evidence or trace.exhausted or not evidence
+    insufficient = conclusion.insufficient_evidence or not evidence
     checked: dict[str, Any] = {
         "evidence": evidence,
         "knowledge_sources": [d for d in conclusion.knowledge_sources if d in trace.docs_retrieved],
         "insufficient_evidence": insufficient,
-        "confidence": "low" if insufficient else conclusion.confidence,
+        "confidence": "low" if insufficient or trace.exhausted else conclusion.confidence,
     }
     if isinstance(conclusion, IncidentReport):
         checked["action_ids"] = list(trace.actions_filed)

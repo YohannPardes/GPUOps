@@ -346,3 +346,14 @@ def test_a_report_the_model_placed_keeps_its_place() -> None:
     report = agent.investigate(HOT)
 
     assert (report.node_id, report.gpu_index) == ("lab-server", 1)
+
+
+@pytest.mark.parametrize("about", [HOT, FAILED])
+def test_what_the_agent_was_given_about_its_trigger_can_be_cited(about: Anomaly | Any) -> None:
+    from_the_trigger = REPORT | {"evidence": [{"source": "trigger", "observation": "what the backend reported"}]}
+    agent, _ = make_agent(FakeLlm(answers=[from_the_trigger]))
+
+    report = agent.investigate(about)
+
+    assert [e.source for e in report.evidence] == ["trigger"]
+    assert report.insufficient_evidence is False

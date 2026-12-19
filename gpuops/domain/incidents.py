@@ -11,17 +11,30 @@ from gpuops.domain.monitoring import Severity
 Confidence = Literal["low", "medium", "high"]  # an assessment, not a calibrated probability
 # What kind of problem a report is about. A fixed list, so reports can be counted, compared and searched by kind.
 IncidentCategory = Literal[
-    "cuda_oom",  # a job asked for more VRAM than was free
-    "memory_leak",  # VRAM use keeps growing while the work stays the same
+    "cuda_oom",
+    "memory_leak",
     "thermal_throttling",
     "power_throttling",
-    "cpu_bottleneck",  # the GPU waits for data: CPU or input pipeline saturated
-    "node_offline",  # the node stopped reporting
-    "hardware_error",  # Xid, ECC or a GPU that fell off the bus
-    "application_error",  # a bug in the job's own code or config
-    "other",  # an established cause that fits none of the above
-    "unknown",  # no cause established
+    "cpu_bottleneck",
+    "node_offline",
+    "hardware_error",
+    "application_error",
+    "other",
+    "unknown",
 ]
+# What each category means, for the prompts: a model only sees the names through the output schema, if at all.
+CATEGORY_MEANINGS: dict[IncidentCategory, str] = {
+    "cuda_oom": "a job asked for more GPU memory than was free and failed or stalled (CUDA out of memory)",
+    "memory_leak": "GPU memory use keeps growing over time while the work stays the same",
+    "thermal_throttling": "the GPU slows down because it is too hot",
+    "power_throttling": "the GPU slows down because it reached its power limit, while it is not too hot",
+    "cpu_bottleneck": "the GPU waits for data: the CPU or the input pipeline is saturated",
+    "node_offline": "the node stopped reporting",
+    "hardware_error": "a GPU fault: Xid or ECC errors, or a GPU that fell off the bus",
+    "application_error": "a bug in the job's own code or configuration",
+    "other": "an established cause that fits none of the above",
+    "unknown": "no cause is established",
+}
 CATEGORY_HELP = "The kind of problem. unknown when the facts don't establish a cause."
 
 

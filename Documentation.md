@@ -170,8 +170,10 @@ symptoms, hypotheses, probable root cause, evidence with its sources, confidence
 **Grounding.** After each run, `ground()` (`gpuops/agent/grounding.py`) checks the conclusion against a `Trace` of
 what really happened: it drops evidence whose source isn't a tool that really ran or a document that was really
 retrieved, keeps only retrieved knowledge sources, and replaces the report's action ids with the proposals really
-filed. A run cut short, or one with no evidence left, becomes `insufficient_evidence` with low confidence. That is
-how the assistant says "I don't know" instead of inventing a cause.
+filed. A conclusion with no evidence left becomes `insufficient_evidence` with low confidence. That is how the
+assistant says "I don't know" instead of inventing a cause. A run cut short by its budget keeps what its grounded
+evidence supports, at low confidence. What the agent was asked to investigate (the anomaly or the failed job and its
+log) can be cited as `trigger`.
 
 **Budgets.** Each run has a tool-call, time and token budget from `config.yaml` (by incident severity, for
 questions and for drafts). A run stops after 3 calls in a row that add nothing new, and a daily token cap covers
