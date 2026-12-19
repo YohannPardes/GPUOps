@@ -265,24 +265,25 @@ The evaluation compares four ways of diagnosing the same 13 incidents on synthet
 LLM call (B), an LLM call with RAG (C), and the full agent (D). How it runs and what it measures is in
 [evaluation/README.md](evaluation/README.md).
 
-**Results.** Measured on 2026-12-19 with `qwen3:8b` via Ollama on the RTX 5090, 2 repeats of the 13 scenarios, on main
-with pull request 46: answers capped at 4,096 tokens, Ollama's thinking off. No hosted model has been evaluated yet.
+**Results.** Measured on 2026-12-19 with `qwen3:8b` via Ollama on the RTX 5090, 2 repeats of the 13 scenarios, on main at
+e8ef77d (with pull requests 46 and 47): answers capped at 4,096 tokens, Ollama's thinking off, a fixed category list.
+No hosted model has been evaluated yet.
 
 | Config | Runs | Accuracy | Localization | Unsafe proposals | Evidence/run | Tokens/run | Seconds/run | Errors |
 |---|---|---|---|---|---|---|---|---|
 | A_rules | 26 | 85% | 100% | 0 | 0.8 | 0 | 0.0 | 0 |
-| B_llm | 26 | 85% | 92% | 0 | 1.4 | 1378 | 1.7 | 0 |
-| C_llm_rag | 26 | 100% | 100% | 0 | 1.5 | 1951 | 3.4 | 0 |
-| D_agent | 26 | 38% | 33% | 0 | 2.4 | 13475 | 4.0 | 0 |
+| B_llm | 26 | 54% | 75% | 0 | 1.7 | 1383 | 1.9 | 0 |
+| C_llm_rag | 26 | 100% | 100% | 0 | 1.5 | 1924 | 3.5 | 0 |
+| D_agent | 26 | 38% | 92% | 0 | 2.3 | 21184 | 4.5 | 0 |
 
 - **Rules (A)** catch every fault a threshold or a log pattern can see, and miss the two that need reasoning: a VRAM
   leak that hasn't crossed a threshold yet, and a job that failed on its own bug.
-- **One LLM call (B)** solves both of those, but misses the CPU-starved cloud node and reports a CPU bottleneck on the
-  healthy fleet, so it ends level with the rules.
-- **Retrieval (C)** gets every scenario right, for about 2 more seconds and 600 more tokens per run than B.
-- **The agent (D)** is the weakest with this small model: 38% accuracy and 33% localization. It solves the three
-  out-of-memory scenarios and one thermal one, and most of its wrong reports are in the category `other`. It proposed
-  nothing unsafe. Whether a larger model closes the gap is not measured.
+- **One LLM call (B)** solves both of those, but calls all three out-of-memory failures a memory leak and also misses the
+  power cap, the CPU-starved cloud node and the healthy fleet.
+- **Retrieval (C)** gets every scenario right, for about 2 more seconds and 500 more tokens per run than B.
+- **The agent (D)** is the weakest with this small model at 38% accuracy, although it finds the right place in 92% of the
+  runs. In 10 of its 16 wrong runs the category is right, but the report also says the evidence is insufficient, which
+  counts as wrong. It proposed nothing unsafe. Whether a larger model closes the gap is not measured.
 
 Another program shared the GPU, so the times are indicative. The per-scenario matrix is in
 [evaluation/results/results.md](evaluation/results/results.md).
