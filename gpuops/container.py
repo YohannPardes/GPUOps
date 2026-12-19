@@ -6,12 +6,15 @@ Background loops call System.tick on a timer; tests call it directly so every ru
 
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import count
 from pathlib import Path
+from threading import Event
 from typing import get_args
 
+import httpx
 from fastapi import FastAPI
 
 from gpuops.actions.service import ActionHandler, ActionService
@@ -21,6 +24,10 @@ from gpuops.agent.tools import Backend
 from gpuops.api.app import create_app
 from gpuops.api.services import Services
 from gpuops.decisions.base import DecisionModel
+from gpuops.decisions.fallback import FallbackDecisions
+from gpuops.decisions.jev import JevDecisionModel
+from gpuops.decisions.llm import LlmDecisionModel
+from gpuops.decisions.rules import RuleDecisions
 from gpuops.domain.actions import (
     ActionKind,
     ActionProposal,
@@ -74,6 +81,10 @@ from gpuops.telegram.transport import ChatTransport
 TELEMETRY_RETENTION = timedelta(days=7)  # raw samples older than this are deleted
 CHUNK_CHARS = 1500  # knowledge base chunks
 TOP_K = 5  # search hits when the agent gives no k
+# How long past its question budget an answer may still come: the budget is checked between steps, so one LLM
+# call may be in flight when it runs out, and the concluding call follows. Each takes up to Ollama's 120 s timeout.
+ANSWER_OVERRUN_S = 240
+BOT_QUESTION_WORKERS = 4  # questions the chat bot has the agent answer at once
 
 
 @dataclass
@@ -85,7 +96,9 @@ class Dependencies:
     embedder: Embedder
     vector_store: VectorStore
     clock: Callable[[], datetime]
-    answerers: dict[Answerer, DecisionModel]  # jev, llm, ollama; chained per need by DecisionRoutes
+    # jev and ollama, when configured (see answerers_from_env). build_system adds "llm", on the metered chat model,
+    # and "rules"; an answerer given here replaces the one it would add. DecisionRoutes chains them per need.
+    answerers: dict[Answerer, DecisionModel]
     cloud_providers: dict[str, CloudProvider] = field(default_factory=dict)
 
 
@@ -93,6 +106,7 @@ class Dependencies:
 class System:
     api: FastAPI
     tick: Callable[[], None]  # one cycle: rules, investigations, placement, approved actions
+    decisions: dict[str, DecisionModel]  # one chain per need of DecisionRoutes: "fast", "cheap", "quality", ...
 
 
 def build_system(
@@ -131,7 +145,10 @@ def build_system(
         propose=actions.propose,
         clock=clock,
     )
-    agent = Agent(MeteredLlm(deps.llm, ledger), backend, limits, ledger)
+    llm = MeteredLlm(deps.llm, ledger)
+    agent = Agent(llm, backend, limits, ledger)
+    answerers: dict[Answerer, DecisionModel] = {"rules": RuleDecisions(), "llm": LlmDecisionModel(llm)}
+    decisions = decision_chains(decision_routes or DecisionRoutes(), {**answerers, **deps.answerers})
     desk = IncidentDesk(agent.investigate, incidents, deps.notifier, knowledge)
     monitor = Monitor(rules, metrics, nodes, deps.notifier, clock, fleet.defaults.heartbeat_timeout_s)
     planner = BurstPlanner(scheduler, burst, actions)
@@ -155,7 +172,7 @@ def build_system(
         metrics.prune(clock() - TELEMETRY_RETENTION)
 
     services = Services(state, scheduler, rules, actions, incidents, desk, agent, collector_token, clock)
-    return System(create_app(services), tick)
+    return System(create_app(services), tick, decisions)
 
 
 def _ids_in_creation_order() -> Callable[[], str]:
@@ -191,16 +208,59 @@ def _action_runner(scheduler: Scheduler, burst: CloudBurst, rules: RuleBook, not
     return run
 
 
-@dataclass
-class ChatBot:
-    notify: Callable[[Notification], None]  # show a notification in the administrator's chat
-    poll: Callable[[], None]  # handle what the administrator typed or pressed since the last poll
+def decision_chains(routes: DecisionRoutes, answerers: Mapping[Answerer, DecisionModel]) -> dict[str, DecisionModel]:
+    """One chain per need of `routes`, trying its answerers in the order given. An answerer that isn't configured
+    is left out of every chain."""
+    return {
+        need: FallbackDecisions([answerers[name] for name in order if name in answerers])
+        for need, order in routes.model_dump().items()
+    }
 
 
-def build_bot(chat: ChatTransport, api: Api, admin_chat_id: int) -> ChatBot:
-    """The chat bot: a client of the control plane's API that also receives its notifications."""
-    bot = TelegramBot(chat, api, admin_chat_id)
-    return ChatBot(bot.notify, bot.poll)
+def answerers_from_env(env: Mapping[str, str]) -> dict[Answerer, DecisionModel]:
+    """The answerers that need settings: "jev" when JEV_DECISION_MODEL_KEY is set, "ollama" when OLLAMA_URL and
+    OLLAMA_MODEL are. build_system adds the others."""
+    answerers: dict[Answerer, DecisionModel] = {}
+    if key := env.get("JEV_DECISION_MODEL_KEY"):
+        answerers["jev"] = JevDecisionModel(key)
+    if "OLLAMA_URL" in env and "OLLAMA_MODEL" in env:
+        answerers["ollama"] = LlmDecisionModel(OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"]))
+    return answerers
+
+
+class ChatBot(Notifier):
+    """The chat bot as the rest of the system sees it: a Notifier, plus the loop that reads the chat."""
+
+    def __init__(self, bot: TelegramBot) -> None:
+        self._bot = bot
+
+    def notify(self, notification: Notification) -> None:
+        """Show it in the administrator's chat. Raises NotificationFailed."""
+        self._bot.notify(notification)
+
+    def poll(self) -> None:
+        """Handle what the administrator typed or pressed since the last poll."""
+        self._bot.poll()
+
+    def run(self, stop: Event) -> None:
+        """The poll loop, for a thread of its own: until `stop` is set, riding out chat service outages."""
+        self._bot.run(stop)
+
+
+def build_bot(chat: ChatTransport, api: Api, admin_chat_id: int, question_workers: int = 0) -> ChatBot:
+    """The chat bot: a client of the control plane's API that also receives its notifications. With
+    `question_workers`, questions are answered on that many threads, so a button press isn't held up behind the
+    agent; with 0, each is answered before poll returns."""
+    if question_workers:
+        pool = ThreadPoolExecutor(question_workers, thread_name_prefix="chat-question")
+        return ChatBot(TelegramBot(chat, api, admin_chat_id, background=pool.submit))
+    return ChatBot(TelegramBot(chat, api, admin_chat_id))
+
+
+def control_plane_client(api_url: str, limits: AgentLimits) -> httpx.Client:
+    """The bot's HTTP client for the control plane at `api_url`. It waits for an answer longer than the agent may
+    take to give one, so a slow question gets its answer and not a timeout."""
+    return httpx.Client(base_url=api_url, timeout=limits.question.timeout_s + ANSWER_OVERRUN_S)
 
 
 def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> TelemetrySource:
