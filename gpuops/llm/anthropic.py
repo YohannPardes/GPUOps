@@ -16,13 +16,20 @@ class AnthropicProvider(LlmProvider):
     """Claude chat models. Structured output uses the API's JSON schema mode, since current models refuse forced
     tool calls; a refused request is retried on another model by the API's server-side fallbacks."""
 
-    def __init__(self, api_key: str, model: str = DEFAULT_MODEL, timeout_s: float = 120, max_retries: int = 1) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_MODEL,
+        timeout_s: float = 120,
+        max_retries: int = 1,
+        max_output_tokens: int = 4096,
+    ) -> None:
         # one model, so one HTTP client whose connections are reused; a request never waits past timeout_s
         self._settings: dict[str, Any] = {
             "model": model,
             "api_key": SecretStr(api_key),
             "max_retries": max_retries,
-            "max_tokens": 16_000,
+            "max_tokens": max_output_tokens,
             "betas": ["server-side-fallback-2026-07-01"],
             "model_kwargs": {"fallbacks": "default"},  # the API picks the fallback model by refusal category
         }

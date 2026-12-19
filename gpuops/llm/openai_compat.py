@@ -18,6 +18,7 @@ class OpenAICompatProvider(LlmProvider):
         temperature: float = 0,
         timeout_s: float = 60,
         max_retries: int = 1,
+        max_output_tokens: int = 4096,
     ) -> None:
         # one model, so one HTTP client whose connections are reused; a request never waits past timeout_s
         self._timeout_s = timeout_s
@@ -28,6 +29,7 @@ class OpenAICompatProvider(LlmProvider):
             temperature=temperature,
             timeout=timeout_s,
             max_retries=max_retries,
+            max_tokens=max_output_tokens,
         )
 
     def chat_model(self, timeout_s: float | None = None) -> BaseChatModel:

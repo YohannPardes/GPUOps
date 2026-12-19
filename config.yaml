@@ -19,6 +19,10 @@ agent:                         # the most one run may spend; a run that hits a l
   stall_after_calls: 3         # stop after this many calls in a row that add no new evidence
   daily_tokens: 2000000        # across every run
 
+llm:                           # every LLM call, hosted or Ollama
+  max_output_tokens: 4096      # per answer: a model that runs away stops here
+  think: false                 # Ollama thinking mode (qwen3...); null leaves it to the model
+
 scheduling:                    # when a job of importance 1-4 spares a running lower one instead of stopping it
   spare_if_progress_at_least: 0.8
   spare_if_remaining_under_minutes: 60
