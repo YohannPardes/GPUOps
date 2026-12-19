@@ -50,3 +50,19 @@ main(["--configs", "B", "--scenarios", "healthy", "--out", {str(tmp_path)!r}], e
     assert done.returncode == 0, done.stderr
     assert "qwen3:8b-\u00e9t\u00e9" in (tmp_path / "results.md").read_text(encoding="utf-8")
     assert (tmp_path / "scores.jsonl").read_text(encoding="utf-8")
+
+
+def test_each_scenario_set_is_scored_and_reported_on_its_own(tmp_path: Path) -> None:
+    main(["--configs", "A", "--scenarios", "healthy", "t-healthy-cloud", "--out", str(tmp_path)], env={})
+    scores = [json.loads(line) for line in (tmp_path / "scores.jsonl").read_text().splitlines()]
+    assert [(s["scenario_id"], s["split"]) for s in scores] == [("healthy", "dev"), ("t-healthy-cloud", "test")]
+    results = (tmp_path / "results.md").read_text()
+    assert results.index("Dev set") < results.index("healthy") < results.index("Held-out test set")
+    assert results.index("Held-out test set") < results.index("t-healthy-cloud")
+
+
+def test_a_run_can_take_the_held_out_set_alone(tmp_path: Path) -> None:
+    main(["--configs", "A", "--sets", "test", "--out", str(tmp_path)], env={})
+    scores = [json.loads(line) for line in (tmp_path / "scores.jsonl").read_text().splitlines()]
+    assert scores and {s["split"] for s in scores} == {"test"}
+    assert "Dev set" not in (tmp_path / "results.md").read_text()

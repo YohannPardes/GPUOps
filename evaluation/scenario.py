@@ -89,3 +89,16 @@ def load_scenarios(path: Path) -> list[Scenario]:
     if twice := sorted({i for i in ids if ids.count(i) > 1}):
         raise ValueError(f"duplicate scenario ids: {twice}")
     return scenarios
+
+
+SETS = {"dev": "scenarios.yaml", "test": "scenarios-test.yaml"}  # dev: iterated on; test: held out, never tuned on
+
+
+def load_sets(root: Path, names: list[str]) -> dict[str, list[Scenario]]:
+    """The named scenario sets (keys of SETS) under `root`, in the order given. ValueError when an id appears in
+    two sets."""
+    sets = {name: load_scenarios(root / SETS[name]) for name in names}
+    ids = [s.id for scenarios in sets.values() for s in scenarios]
+    if twice := sorted({i for i in ids if ids.count(i) > 1}):
+        raise ValueError(f"scenario ids in more than one set: {twice}")
+    return sets

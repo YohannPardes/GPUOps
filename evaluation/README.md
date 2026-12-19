@@ -17,6 +17,12 @@ capping, a CPU-starved GPU on a local and a cloud node, a VRAM leak, a local and
 job that fails on its own bug, and a healthy fleet someone worries about. Nodes and GPUs a scenario doesn't load idle,
 so every case has healthy distractors.
 
+`scenarios.yaml` is the **dev set**: the scenarios looked at while improving prompts, rules and the agent.
+`scenarios-test.yaml` is the **held-out test set**: 12 different scenarios with the same categories on other nodes,
+GPUs, logs and wordings, written once and never used for tuning. Both sets are scored and reported separately; a test
+score well below the dev score means the changes overfit the dev scenarios. Don't edit the test set to make a
+configuration pass.
+
 For each scenario, `generator.py` writes 15 minutes of telemetry per node (every 5 seconds, seeded noise) as replay
 JSONL, which `ReplaySource` replays into the control plane's SQLite stores. The trigger is either the failed job
 (saved with its log) or an alert. Every configuration gets a fresh copy of the same stores and the same trigger, and
@@ -45,7 +51,8 @@ B, C and D use every LLM the environment configures, chained as the control plan
 `LLM_BASE_URL`) and Ollama (`OLLAMA_URL`, `OLLAMA_MODEL`). C and D also need an embeddings endpoint:
 `EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSION` and optional `EMBEDDINGS_API_KEY` (Ollama's
 `http://<host>:11434/v1` with `nomic-embed-text` and 768 works). With `.env` filled in, run it with
-`uv run --env-file .env python -m evaluation ...`. `--scenarios` runs a subset.
+`uv run --env-file .env python -m evaluation ...`. `--sets dev` or `--sets test` runs one set (both by default), and
+`--scenarios` runs a subset by id.
 
 The results land in `results/results.md` (the summary table and a per-scenario matrix) and `results/scores.jsonl`
 (one line per run).

@@ -30,6 +30,7 @@ class Score(BaseModel):
 
     scenario_id: str
     diagnoser: str
+    split: str = "dev"  # the scenario set: dev (iterated on) or test (held out)
     repeat: int = 0
     category: Label  # what the report said, normalized
     correct: bool  # right category, or rightly insufficient evidence

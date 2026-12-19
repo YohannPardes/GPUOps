@@ -17,6 +17,9 @@ ANSWER = (
     "You answer questions about a GPU fleet. Use the read tools to gather facts, citing only what they returned. "
     "If you find a real problem, also fill in an incident report; otherwise leave it empty. " + CATEGORIES
 )
-CONCLUDE = "Conclude now from what the tools returned and what you were asked to investigate. Say insufficient_evidence if they don't settle it."
+CONCLUDE = (
+    "Conclude now from what the tools returned and what you were asked to investigate. Say insufficient_evidence "
+    "if they don't settle it."
+)
 DRAFT_RULE = "Turn the user's request into a monitoring rule."
 DRAFT_JOB = "Turn the user's request into a job specification. Leave out what the user didn't say."
