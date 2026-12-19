@@ -89,7 +89,8 @@ read a change of one or two scenarios as noise.
 
 ## What the results show
 
-`results/results.md` holds a run of all four configurations with `qwen3:8b` via Ollama, on the dev and the test set.
-Rules catch every fault a threshold or a log pattern can see, and miss VRAM leaks that haven't hit any threshold yet and
-jobs that failed on their own bugs. One LLM call and retrieval find those too, but raise false alarms on the test set's
-healthy fleets. The agent is the weakest on the test set with this small model. No hosted model has been evaluated yet.
+`results/results.md` holds a run of all four configurations with `qwen3:8b` via Ollama, on the dev and the test set, with
+the accuracy by severity. Rules catch every fault a threshold or a log pattern can see, never raise a false alarm, and
+miss VRAM leaks and jobs that failed on their own bugs. One LLM call finds most of those too, but it, retrieval and the
+agent all invent problems on healthy fleets. The agent is the weakest on the test set with this small model. No hosted
+model has been evaluated yet.
