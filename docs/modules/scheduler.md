@@ -40,6 +40,7 @@ queued ──cycle──▶ assigned ──node reports running──▶ running
   - `move(job_id)`: a running checkpointable job stops at its next checkpoint and is placed again.
   - `set_importance(job_id, n)`: changes the job's importance. A value outside 0 to 5 raises `ValueError`.
 - A cancelled job keeps its VRAM until its node reports that it has ended.
+- The scheduler is thread-safe. Every public method holds one reentrant lock, so an API request (a submit, a node report or an action) never interleaves with the tick's `cycle()`, and neither overwrites the other's change to a job.
 
 ## Placement (`BestFitPlacement`)
 
@@ -126,7 +127,7 @@ for epoch in range(start, n_epochs):
 ## Configuration
 
 - **`vram_reserve_gb`**, from `fleet.yaml` under `defaults`, is kept free on every GPU. `cycle()` takes it as an argument.
-- **`SchedulingConfig`** holds `spare_if_progress_at_least` (default 0.8), `spare_if_remaining_under_minutes` (default 60) and `resume_protection_minutes` (default 10). `build_system(scheduling=...)` accepts it, but no config.yaml loader exists yet, so the defaults apply.
+- **`SchedulingConfig`** holds `spare_if_progress_at_least` (default 0.8), `spare_if_remaining_under_minutes` (default 60) and `resume_protection_minutes` (default 10). It is the `scheduling` section of config.yaml, which `gpuops/main.py` passes to `build_system`.
 - **GPU sizes, node kinds and costs** come from `fleet.yaml`, through `FleetState.gpu_states()`. There are no GPU numbers in the code.
 
 ## How to test
@@ -143,8 +144,7 @@ uv run pytest tests/e2e/test_scheduling.py tests/e2e/test_preemption.py
 
 ## Known limits
 
-- **No node agent main loop.** Nothing runs `NodeAgent.step()` on a timer with backoff yet, and there is no command to start a node agent.
-- **No lock.** The scheduler isn't synchronised, and `build_system` doesn't serialise it either: API requests (submit, reports, actions) run on FastAPI's threads while the tick runs `cycle()`. Two calls that overlap can overwrite each other's change to a job.
+- **No backoff in the node agent loop.** `python -m gpuops.node_agent.main` steps every `--interval` seconds and logs a failed step, without backing off.
 - **A rented node isn't tied to its job.** Once a cloud node comes online, the job waiting for it is placed by the normal cycle, on whatever GPU fits best.
 - **Waits can last forever:**
   - An `exclusive_gpu` job can never preempt.

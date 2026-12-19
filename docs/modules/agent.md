@@ -36,7 +36,7 @@ Build it with `Agent(llm, backend, limits, ledger=None)`. It uses `backend.clock
 
 1. The model calls tools until it stops, or until one of these limits is reached:
    - `budget.max_tool_calls`
-   - `budget.timeout_s` (wall clock)
+   - `budget.timeout_s` (wall clock). Each model call is also given the time left as its request timeout, so a hung call can't outlive the run.
    - `budget.max_tokens` (the run's own count)
    - `stall_after_calls` stale calls in a row
    - the daily cap
@@ -98,20 +98,22 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 ## LLM providers (`gpuops/llm`)
 
-`LlmProvider.chat_model()` returns a LangChain `BaseChatModel` that can bind tools and give structured output. It has two implementations, and each builds its model once and reuses it:
+`LlmProvider.chat_model()` returns a LangChain `BaseChatModel` that can bind tools and give structured output. Each provider builds its model once and reuses it:
 
 | Provider | Defaults |
 |---|---|
+| `AnthropicProvider(api_key, model="claude-opus-5-5")` | `timeout_s=120`, `max_retries=1`, `max_tokens=16000`; structured output in JSON schema mode; server-side refusal fallbacks on |
 | `OpenAICompatProvider(model, api_key, base_url=None)` | `timeout_s=60`, `max_retries=1`; any OpenAI-compatible API |
 | `OllamaProvider(base_url, model)` | `timeout_s=120`, `keep_alive="30m"` |
+| `FallbackLlm(providers)` | tries them in order for every call (plain, with tools, structured); fails only when all fail |
 
-`llm_from_env(env)` in `gpuops/container.py` picks the provider from environment variables:
+`llm_from_env(env)` in `gpuops/container.py` uses every LLM the environment configures, chained with `FallbackLlm` in this order. It raises `ValueError` when none is set:
 
-| Variable | Meaning |
+| Variables | Provider |
 |---|---|
-| `LLM_PROVIDER` | `hosted` (the default) or `ollama`. Any other value raises `ValueError`. |
-| `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` (optional) | Used when the provider is hosted. |
-| `OLLAMA_URL`, `OLLAMA_MODEL` | Used when the provider is Ollama. |
+| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (optional) | Claude |
+| `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` (optional) | any OpenAI-compatible API |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | Ollama |
 
 `TokenLedger(daily_tokens, clock)` counts tokens per UTC day of the clock, is thread-safe, and offers `spend`, `exhausted` and `remaining`. `MeteredLlm(inner, ledger)` charges the ledger with the usage of every call its chat model makes, whether plain, with tools or structured. Give every module the same metered provider and the cap covers them all. It counts tokens; it doesn't refuse calls.
 
@@ -150,7 +152,7 @@ It checks where each piece of evidence came from, not what the evidence says.
 | `stall_after_calls` | how many stale calls stop a run (default 3) |
 | `daily_tokens` | the daily token cap |
 
-A `Budget` has `max_tool_calls`, `timeout_s` and `max_tokens`. No config.yaml is checked in yet. The e2e tests build their limits in `tests/e2e/conftest.py`.
+A `Budget` has `max_tool_calls`, `timeout_s` and `max_tokens`. `config.yaml` at the repository root holds the production values, loaded by `gpuops/config.py`. The e2e tests build their own limits in `tests/e2e/conftest.py`.
 
 ## Testing
 
@@ -172,13 +174,13 @@ uv run pytest tests/modules/test_agent.py tests/modules/test_tool_loop.py tests/
   tests/modules/test_agent_tools.py tests/modules/test_incident_desk.py tests/modules/test_llm.py tests/modules/test_llm_metering.py tests/modules/test_decisions.py
 ```
 
-Real models and Jev are opt-in with `uv run pytest -m integration`. That needs `LLM_PROVIDER` and its variables, or `JEV_DECISION_MODEL_KEY`.
+Real models and Jev are opt-in with `uv run pytest -m integration`. That needs the LLM variables above, or `JEV_DECISION_MODEL_KEY`.
 
 ## Known limits
 
 - **Decision models aren't wired.** `build_system` accepts `decision_routes` and `Dependencies.answerers`, but nothing turns `DecisionRoutes` into chains yet, and Jev isn't connected.
-- **Time budget.** `timeout_s` is checked between calls. A run can overrun it by up to one provider timeout.
-- **Unused drafting budget.** `limits.drafting` isn't used: a draft is one call, bounded only by the provider timeout and the daily cap.
+- **Time budget.** A run can overrun `timeout_s` only by its conclusion, which always gets at least `CONCLUDE_MIN_S` (15 s). A call that times out makes the agent unavailable for that run.
+- **Drafting budget.** Only `limits.drafting.timeout_s` is used: a draft is one call, with that request timeout.
 - **Grounding** checks where evidence came from, not what it says.
 - **The cap doesn't stop the LLM decision answerer.** Past the daily cap, `LlmDecisionModel` still calls the LLM: the meter counts its tokens but doesn't refuse. That contradicts the `daily_tokens` comment ("only deterministic work and Jev continue").
 - **"Jev is never the only one" isn't enforced.** `DecisionRoutes` says so, but a route of just `["jev"]` validates.

@@ -1,8 +1,11 @@
 """The job lifecycle on the control plane: submit, place each cycle, hand orders to node agents, apply their
 reports. Deterministic: no LLM."""
 
+import threading
 from collections.abc import Callable
 from datetime import datetime
+from functools import update_wrapper
+from typing import Concatenate
 
 from gpuops.domain.fleet import GpuState
 from gpuops.domain.jobs import (
@@ -28,9 +31,21 @@ class InvalidJobState(Exception):
     """The job isn't in a state that allows this change."""
 
 
+def _locked[**P, R](method: Callable[Concatenate["Scheduler", P], R]) -> Callable[Concatenate["Scheduler", P], R]:
+    """Runs the method under the scheduler's lock, so each call reads and writes jobs without another in between."""
+
+    def run(self: "Scheduler", /, *args: P.args, **kwargs: P.kwargs) -> R:
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    update_wrapper(run, method)  # keeps its name and docstring
+    return run
+
+
 class Scheduler:
     """Owns every job's status and placement. `cycle` places, `orders` and `report` talk to node agents, and
-    `cancel`, `move` and `set_importance` carry out approved actions. It has no lock: calls must not overlap."""
+    `cancel`, `move` and `set_importance` carry out approved actions. Thread-safe: every public method holds one
+    lock, so API threads and the tick never interleave their changes to jobs."""
 
     def __init__(
         self,
@@ -48,21 +63,26 @@ class Scheduler:
         self._policy = policy
         self._clock = clock
         self._new_id = new_id
+        self._lock = threading.RLock()  # reentrant: cycle() calls jobs()
 
+    @_locked
     def submit(self, spec: JobSpec) -> Job:
         """Store the job as queued. It is placed on the next cycle."""
         job = Job(id=self._new_id(), spec=spec, status="queued", submitted_at=self._clock())
         self._jobs.save(job)
         return job
 
+    @_locked
     def get(self, job_id: str) -> Job | None:
         """The job, or None if there is no such job."""
         return self._jobs.get(job_id)
 
+    @_locked
     def jobs(self, status: JobStatus | None = None) -> list[Job]:
         """In the order jobs are offered a GPU: highest importance first, then oldest."""
         return _in_offer_order(self._jobs.list([status] if status else None))
 
+    @_locked
     def cycle(self, gpus: list[GpuState], vram_reserve_gb: float) -> None:
         """Offer every queued job a GPU, in the order of jobs(). `gpus` carry what is measured; the VRAM committed to
         each GPU is counted here from the jobs placed on it. A job that needs others to make room asks them to
@@ -99,6 +119,7 @@ class Scheduler:
                 gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, holding)}) for g in gpus]
             self._jobs.save(job)
 
+    @_locked
     def estimate(self, spec: JobSpec, gpus: list[GpuState], vram_reserve_gb: float) -> Placement:
         """A dry run: where the job would go if it were submitted now, counting the VRAM committed to the jobs
         already placed. Nothing is stored."""
@@ -108,6 +129,7 @@ class Scheduler:
         running = [j for j in placed if j.status == "running"]
         return self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
 
+    @_locked
     def orders(self, node_id: str) -> NodeOrders:
         """Jobs assigned to the node that it must start (resume when they ran before), jobs it must stop, and
         cancelled jobs it must kill."""
@@ -126,6 +148,7 @@ class Scheduler:
             kill=[j.id for j in on_node if j.status == "cancelled"],  # placed and cancelled: still on the node
         )
 
+    @_locked
     def cancel(self, job_id: str) -> Job:
         """End the job for good. A queued job is cancelled at once. A placed one is cancelled too, and stays in its
         node's orders().kill until the node reports it gone. UnknownJob if there's no such job, InvalidJobState
@@ -137,6 +160,7 @@ class Scheduler:
         self._jobs.save(job)
         return job
 
+    @_locked
     def move(self, job_id: str) -> Job:
         """Ask a running job that checkpoints to stop at its next checkpoint; it then goes back to the queue and is
         placed again. UnknownJob if there's no such job, InvalidJobState for any other job."""
@@ -147,6 +171,7 @@ class Scheduler:
         self._jobs.save(job)
         return job
 
+    @_locked
     def set_importance(self, job_id: str, importance: int) -> Job:
         """Change a job's importance; its place in the queue and which jobs it may stop follow from it.
         UnknownJob if there's no such job, InvalidJobState if it already ended, ValueError if out of range."""
@@ -159,6 +184,7 @@ class Scheduler:
         self._jobs.save(job)
         return job
 
+    @_locked
     def report(self, node_id: str, job_id: str, report: JobStatusReport) -> Job:
         """Apply what the node agent says about a job placed on it. A checkpointed job goes back to the queue.
         Raises UnknownJob if the job isn't placed on this node."""

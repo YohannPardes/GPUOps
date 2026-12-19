@@ -36,6 +36,13 @@ def test_a_plain_call_and_a_call_with_tools_spend_what_the_model_reports() -> No
     assert spent(ledger) == 2 * TOKENS
 
 
+def test_the_timeout_asked_for_reaches_the_provider() -> None:
+    inner = FakeLlm()
+    MeteredLlm(inner, TokenLedger(1_000, FakeClock())).chat_model(timeout_s=12)
+
+    assert inner.timeouts == [12]
+
+
 def test_the_cap_is_reached_then_resets_the_next_day() -> None:
     clock = FakeClock(datetime(2026, 12, 14, 23, 0, tzinfo=UTC))
     ledger = TokenLedger(10, clock)

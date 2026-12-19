@@ -1,0 +1,24 @@
+# The control plane and Qdrant on the always-on server:  cp .env.example .env  (fill it in), then
+#   docker compose up -d --build
+# config.yaml and fleet.yaml are mounted, so editing them only needs a restart.
+services:
+  gpuops:
+    build: .
+    env_file: .env
+    network_mode: host         # node agents reach it on the server's port 8000; it reaches Qdrant on localhost
+    volumes:
+      - ./config.yaml:/app/config.yaml:ro
+      - ./fleet.yaml:/app/fleet.yaml:ro
+      - ./var:/app/var         # the SQLite database
+    depends_on: [qdrant]
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.1   # keep the minor version near qdrant-client in uv.lock
+    ports: ["127.0.0.1:6333:6333"]   # only the control plane uses it
+    volumes:
+      - qdrant:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant:

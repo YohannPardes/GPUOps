@@ -83,7 +83,7 @@ kb.search(query: str, k: int | None = None, filters: dict[str, str] | None = Non
 - Indexes `metadata.doc_id` and `metadata.kind`, which deletes and the agent's filters use. In-process Qdrant ignores these indexes.
 - Pass `dimension=embedder.dimension`.
 
-Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_store` through `Dependencies` and builds one `KnowledgeBase` with `TextConverter`, 1,500-character chunks (`CHUNK_CHARS`) and `top_k=5` (`TOP_K`). The agent's `search_knowledge` tool reads it, and the `IncidentDesk` (`gpuops/agent/desk.py`) ingests every incident report it files, as `kind="incident"`. No environment variable picks the embedder or the Qdrant URL yet, and there is no route or command to ingest runbooks or documents.
+Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_store` through `Dependencies` and builds one `KnowledgeBase` with `TextConverter`, 1,500-character chunks (`CHUNK_CHARS`) and `top_k=5` (`TOP_K`). The agent's `search_knowledge` tool reads it, and the `IncidentDesk` (`gpuops/agent/desk.py`) ingests every incident report it files, as `kind="incident"`. In production, `build_dependencies` builds them from the `knowledge` section of config.yaml (embeddings URL, model, dimension, Qdrant URL, collection), with `EMBEDDINGS_API_KEY` from the environment; `knowledge.docling: true` swaps `TextConverter` for `DoclingConverter` in a `ProcessConverter` worker. There is no route or command to ingest runbooks or documents.
 
 ## Docling (optional)
 

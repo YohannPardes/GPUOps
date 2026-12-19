@@ -48,7 +48,7 @@ The bot is an **HTTP client of the control plane**: it calls the public API and 
 3. The bot uses long polling, so the bot must have no webhook set. Telegram refuses `getUpdates` while a webhook is active.
 4. Run one bot per token. Two pollers on the same token compete for updates.
 
-**Wiring status (main, 2026-12-16):** no setting or environment variable for the token or chat id exists yet. `gpuops/container.py:build_bot` builds `TelegramBot(chat, api, admin_chat_id)` and exposes `notify` and `poll`. It doesn't yet pass a `background` executor, start `run()` on a thread, or set a timeout on the API client. That client needs a timeout longer than the agent's question budget, or slow answers show up as errors. Only the integration test reads `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`.
+**Wiring status (2026-12-19):** set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ADMIN_CHAT_ID` in `.env`. `build_dependencies` then builds the bot on the control plane's own API (a client that waits longer than the question budget), with question workers, and adds it as a notification channel from "info"; `python -m gpuops.main` runs its loop on a background thread.
 
 ## Testing
 
