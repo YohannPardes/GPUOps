@@ -87,9 +87,9 @@ as it is. Compare the "Without lessons" and "With lessons" tables: they are the 
 vary between runs (3 of 16 test scenarios flipped between two runs of the same code), so use 3 or more repeats and
 read a change of one or two scenarios as noise.
 
-## What the rules baseline already shows
+## What the results show
 
-`results/results.md` currently holds the A-only run. Rules catch every fault a threshold or a log pattern can see, and
-miss the two that need reasoning: a VRAM leak that hasn't hit any threshold yet, and a job that failed on its own
-`KeyError`. B, C and D are there to close that gap, explain the cause and propose a fix, and their results come from
-running the command above with a real LLM.
+`results/results.md` holds a run of all four configurations with `qwen3:8b` via Ollama. Rules catch every fault a
+threshold or a log pattern can see, and miss the two that need reasoning: a VRAM leak that hasn't hit any threshold
+yet, and a job that failed on its own `KeyError`. One LLM call solves both but makes other mistakes, retrieval gets
+every scenario right, and the agent is the weakest with this small model. No hosted model has been evaluated yet.
