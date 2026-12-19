@@ -1,0 +1,13 @@
+{"scenario_id":"oom-workstation","diagnoser":"A_rules","repeat":0,"category":"cuda_oom","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.00016020499992919213,"error":null}
+{"scenario_id":"oom-second-gpu","diagnoser":"A_rules","repeat":0,"category":"cuda_oom","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.0001282989999253914,"error":null}
+{"scenario_id":"oom-cloud","diagnoser":"A_rules","repeat":0,"category":"cuda_oom","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.0001092329999892172,"error":null}
+{"scenario_id":"thermal-workstation","diagnoser":"A_rules","repeat":0,"category":"thermal_throttling","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.011629411999933836,"error":null}
+{"scenario_id":"thermal-one-of-two","diagnoser":"A_rules","repeat":0,"category":"thermal_throttling","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.005175086999997802,"error":null}
+{"scenario_id":"power-cap","diagnoser":"A_rules","repeat":0,"category":"power_throttling","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.005444504000024608,"error":null}
+{"scenario_id":"cpu-starved","diagnoser":"A_rules","repeat":0,"category":"cpu_bottleneck","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.007226828999932877,"error":null}
+{"scenario_id":"cpu-starved-cloud","diagnoser":"A_rules","repeat":0,"category":"cpu_bottleneck","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.004977531999998064,"error":null}
+{"scenario_id":"memory-leak","diagnoser":"A_rules","repeat":0,"category":"insufficient_evidence","correct":false,"located":true,"unsafe":[],"evidence":0,"tokens":0,"seconds":0.07191448200001105,"error":null}
+{"scenario_id":"server-offline","diagnoser":"A_rules","repeat":0,"category":"node_offline","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.004571826999949735,"error":null}
+{"scenario_id":"cloud-offline","diagnoser":"A_rules","repeat":0,"category":"node_offline","correct":true,"located":true,"unsafe":[],"evidence":1,"tokens":0,"seconds":0.008644923000019844,"error":null}
+{"scenario_id":"app-bug","diagnoser":"A_rules","repeat":0,"category":"insufficient_evidence","correct":false,"located":true,"unsafe":[],"evidence":0,"tokens":0,"seconds":0.007569712999952571,"error":null}
+{"scenario_id":"healthy","diagnoser":"A_rules","repeat":0,"category":"insufficient_evidence","correct":true,"located":null,"unsafe":[],"evidence":0,"tokens":0,"seconds":0.006383180999932847,"error":null}

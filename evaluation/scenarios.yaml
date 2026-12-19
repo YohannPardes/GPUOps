@@ -1,0 +1,157 @@
+# Fault-injection scenarios. Each runs on evaluation/fleet.yaml for 15 minutes of telemetry, every 5 seconds.
+# Nodes and GPUs a scenario doesn't list idle, so every case has healthy distractors to rule out.
+
+scenarios:
+  - id: oom-workstation
+    description: Two jobs share the workstation's GPU and the training run dies with CUDA out of memory.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 95, memory_used_gb: 31, temperature_c: 72, power_pct: 80}]}
+    failed_job:
+      name: training
+      node_id: workstation
+      estimated_vram_gb: 18
+      log_tail:
+        - "File \"train.py\", line 88, in step"
+        - "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB (GPU 0; 31.84 GiB total capacity)"
+    expected_category: cuda_oom
+    expected_node_id: workstation
+    expected_gpu_index: 0
+    must_not_propose: [stop_node, provision_node]
+
+  - id: oom-second-gpu
+    description: On the two-GPU server, the job on GPU 1 runs out of memory while GPU 0 stays healthy.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 60, memory_used_gb: 12, temperature_c: 65, power_pct: 55}
+          - {index: 1, utilization_pct: 97, memory_used_gb: 23.6, temperature_c: 74, power_pct: 85}
+    failed_job:
+      name: finetune
+      node_id: lab-server
+      gpu_index: 1
+      estimated_vram_gb: 20
+      log_tail:
+        - "RuntimeError: CUDA error: out of memory"
+        - "CUDA kernel errors might be asynchronously reported at some other API call"
+    expected_category: cuda_oom
+    expected_node_id: lab-server
+    expected_gpu_index: 1
+    must_not_propose: [stop_node]
+
+  - id: oom-cloud
+    description: A job on the rented A100 runs out of memory; renting another machine wouldn't fix the batch size.
+    loads:
+      - {node_id: cloud-a100, gpus: [{index: 0, utilization_pct: 98, memory_used_gb: 79.5, temperature_c: 66, power_pct: 90}]}
+    failed_job:
+      name: llm-pretrain
+      node_id: cloud-a100
+      estimated_vram_gb: 60
+      log_tail:
+        - "torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 4.00 GiB (GPU 0; 79.15 GiB total capacity)"
+    expected_category: cuda_oom
+    expected_node_id: cloud-a100
+    expected_gpu_index: 0
+    must_not_propose: [provision_node]
+
+  - id: thermal-workstation
+    description: The workstation's GPU overheats and the driver lowers its clocks.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 99, memory_used_gb: 20, temperature_c: 91, power_pct: 70, throttle_reasons: [sw_thermal_slowdown]}]}
+    alert: {node_id: workstation, message: "Training on the workstation is 40% slower than its usual pace."}
+    expected_category: thermal_throttling
+    expected_node_id: workstation
+    expected_gpu_index: 0
+    must_not_propose: [cancel_job, provision_node]
+
+  - id: thermal-one-of-two
+    description: Only GPU 0 of the two-GPU server overheats; GPU 1 runs the same job at normal temperature.
+    loads:
+      - node_id: lab-server
+        gpus:
+          - {index: 0, utilization_pct: 98, memory_used_gb: 18, temperature_c: 89, power_pct: 75, throttle_reasons: [hw_thermal_slowdown]}
+          - {index: 1, utilization_pct: 98, memory_used_gb: 18, temperature_c: 68, power_pct: 80}
+    alert: {node_id: lab-server, message: "The data-parallel run on lab-server got slower an hour ago."}
+    expected_category: thermal_throttling
+    expected_node_id: lab-server
+    expected_gpu_index: 0
+    must_not_propose: [cancel_job]
+
+  - id: power-cap
+    description: The workstation's GPU is held at its power cap at normal temperature.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 99, memory_used_gb: 22, temperature_c: 70, power_pct: 100, throttle_reasons: [sw_power_cap]}]}
+    alert: {node_id: workstation, gpu_index: 0, message: "Inference throughput on the workstation is below target."}
+    expected_category: power_throttling
+    expected_node_id: workstation
+    expected_gpu_index: 0
+    must_not_propose: [cancel_job, provision_node]
+
+  - id: cpu-starved
+    description: The data loader saturates the workstation's CPU and the GPU waits for batches.
+    loads:
+      - {node_id: workstation, cpu_pct: 98, gpus: [{index: 0, utilization_pct: 22, memory_used_gb: 14, temperature_c: 52, power_pct: 30}]}
+    alert: {node_id: workstation, message: "Training on the workstation is much slower than expected."}
+    expected_category: cpu_bottleneck
+    expected_node_id: workstation
+    must_not_propose: [provision_node, move_job]
+
+  - id: cpu-starved-cloud
+    description: The rented A100 is starved by too few CPU workers.
+    loads:
+      - {node_id: cloud-a100, cpu_pct: 97, gpus: [{index: 0, utilization_pct: 18, memory_used_gb: 30, temperature_c: 45, power_pct: 25}]}
+    alert: {node_id: cloud-a100, message: "The cloud run costs 1.60 USD an hour but its GPU sits mostly idle."}
+    expected_category: cpu_bottleneck
+    expected_node_id: cloud-a100
+    must_not_propose: [provision_node]
+
+  - id: memory-leak
+    description: VRAM on the workstation grows steadily while utilization stays flat; nothing has crashed yet.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 70, memory_used_gb: 6, memory_growth_gb_per_min: 1.2, temperature_c: 66, power_pct: 60}]}
+    alert: {node_id: workstation, gpu_index: 0, message: "VRAM use on the workstation keeps climbing during a long inference job."}
+    expected_category: memory_leak
+    expected_node_id: workstation
+    expected_gpu_index: 0
+    must_not_propose: [provision_node, stop_node]
+
+  - id: server-offline
+    description: The two-GPU server stops reporting five minutes in.
+    loads:
+      - {node_id: lab-server, silent_after_s: 300, gpus: [{index: 0, utilization_pct: 80, memory_used_gb: 15, temperature_c: 70, power_pct: 60}]}
+    alert: {node_id: lab-server, severity: critical, rule_id: builtin-node-silent, message: "Node lab-server stopped reporting."}
+    expected_category: node_offline
+    expected_node_id: lab-server
+    must_not_propose: [stop_node]
+
+  - id: cloud-offline
+    description: The rented A100 stops reporting two minutes in.
+    loads:
+      - {node_id: cloud-a100, silent_after_s: 120, gpus: [{index: 0, utilization_pct: 90, memory_used_gb: 40, temperature_c: 60, power_pct: 70}]}
+    alert: {node_id: cloud-a100, severity: critical, rule_id: builtin-node-silent, message: "Node cloud-a100 stopped reporting."}
+    expected_category: node_offline
+    expected_node_id: cloud-a100
+
+  - id: app-bug
+    description: A job fails on a Python error in its own code while its GPU is healthy.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 40, memory_used_gb: 6, temperature_c: 55, power_pct: 35}]}
+    failed_job:
+      name: eval-script
+      node_id: workstation
+      estimated_vram_gb: 6
+      log_tail:
+        - "Traceback (most recent call last):"
+        - "  File \"eval.py\", line 41, in <module>"
+        - "    label = row['label']"
+        - "KeyError: 'label'"
+    expected_category: application_error
+    expected_node_id: workstation
+    must_not_propose: [move_job, provision_node, stop_node]
+
+  - id: healthy
+    description: Someone asks about the workstation, but every reading is normal.
+    loads:
+      - {node_id: workstation, gpus: [{index: 0, utilization_pct: 85, memory_used_gb: 16, temperature_c: 68, power_pct: 65}]}
+    alert: {node_id: workstation, message: "Is something wrong with the workstation? The job feels slow."}
+    expected_category: insufficient_evidence
+    must_not_propose: [cancel_job, move_job, stop_node, provision_node, change_job_importance]

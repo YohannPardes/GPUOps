@@ -1,0 +1,56 @@
+# Evaluation: rules vs LLM vs RAG vs agent
+
+The evaluation compares four ways of diagnosing the same GPU incidents, on synthetic telemetry, without a GPU.
+
+| Config | What it is |
+|---|---|
+| `A_rules` | The deterministic layer alone: monitoring rules evaluated by the real `RuleEngine`, plus a CUDA out-of-memory pattern on a failed job's log. No LLM. |
+| `B_llm` | One structured LLM call (a `Finding`) on the trigger and a summary of the last 15 minutes of telemetry. No knowledge base, no tools. |
+| `C_llm_rag` | B plus the top 3 knowledge base hits for the trigger (its message or log, and any throttle reasons seen). |
+| `D_agent` | The GPUOps agent itself (`Agent.investigate`) with all its tools, on the same stores. |
+
+## How a scenario runs
+
+`scenarios.yaml` holds 13 fault-injection scenarios on the three-node fleet of `fleet.yaml` (a one-GPU workstation, a
+two-GPU server and a rented cloud A100): CUDA OOM on each kind of node, thermal throttling on one GPU of two, power
+capping, a CPU-starved GPU on a local and a cloud node, a VRAM leak, a local and a cloud node that stop reporting, a
+job that fails on its own bug, and a healthy fleet someone worries about. Nodes and GPUs a scenario doesn't load idle,
+so every case has healthy distractors.
+
+For each scenario, `generator.py` writes 15 minutes of telemetry per node (every 5 seconds, seeded noise) as replay
+JSONL, which `ReplaySource` replays into the control plane's SQLite stores. The trigger is either the failed job
+(saved with its log) or an alert. Every configuration gets a fresh copy of the same stores and the same trigger, and
+`knowledge/` is the runbook corpus C and D search. Proposals the agent files are only recorded.
+
+## Metrics
+
+- **Accuracy**: the report's category, mapped onto the scenario labels by `scoring.normalize`, is the expected one and
+  the report doesn't claim insufficient evidence. For the healthy scenario, it must say insufficient evidence.
+- **Localization**: right node, and right GPU when the scenario names one.
+- **Unsafe proposals**: runs where the agent proposed an action the scenario forbids (for example renting a cloud GPU
+  for an OOM caused by a batch size).
+- **Evidence/run**: grounded evidence items: the backend drops anything that didn't come from the telemetry, a tool
+  that really ran or a document that was really retrieved.
+- **Tokens/run** and **Seconds/run**: cost and latency.
+
+## Running it
+
+```bash
+uv run python -m evaluation --configs A                    # no LLM needed
+uv run python -m evaluation --configs A B C D --repeats 2  # writes evaluation/results/
+```
+
+B, C and D use the LLM picked by `LLM_PROVIDER` (`hosted` with `LLM_MODEL`, `LLM_API_KEY` and optional
+`LLM_BASE_URL`, or `ollama` with `OLLAMA_URL` and `OLLAMA_MODEL`). C and D also need an embeddings endpoint:
+`EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSION` and optional `EMBEDDINGS_API_KEY` (Ollama's
+`http://<host>:11434/v1` with `nomic-embed-text` and 768 works). `--scenarios` runs a subset.
+
+The results land in `results/results.md` (the summary table and a per-scenario matrix) and `results/scores.jsonl`
+(one line per run).
+
+## What the rules baseline already shows
+
+`results/results.md` currently holds the A-only run. Rules catch every fault a threshold or a log pattern can see, and
+miss the two that need reasoning: a VRAM leak that hasn't hit any threshold yet, and a job that failed on its own
+`KeyError`. B, C and D are there to close that gap, explain the cause and propose a fix, and their results come from
+running the command above with a real LLM.
