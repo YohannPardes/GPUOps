@@ -78,8 +78,6 @@ def test_a_question_the_agent_cannot_settle_says_the_evidence_is_insufficient(ma
 LESSON: dict[str, Any] = {
     "title": "Check what else holds VRAM before blaming a job's size",
     "symptoms": ["training exited with CUDA out of memory"],
-    "concluded": "training alone needs more VRAM than the GPU has",
-    "actually": "another job held most of the GPU's memory",
     "telling_evidence": ["VRAM was in use before training started"],
     "applies_when": ["VRAM used under 80% of total", "no failed job"],
     "does_not_apply_when": ["a job failed with CUDA out of memory"],

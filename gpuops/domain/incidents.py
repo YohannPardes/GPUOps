@@ -93,18 +93,34 @@ class Correction(BaseModel):
     note: str = ""  # what was really going on, in the person's words
 
 
-class Lesson(BaseModel):
-    """A note the agent writes about one of its own mistakes, so later investigations can find it."""
+GENERIC_TITLES = {"conclusion", "lesson", "lesson learned", "lessons learned", "note", "summary", "mistake"}
 
-    title: str
+
+class LessonDraft(BaseModel):
+    """The part of a lesson the model writes about one of its own mistakes."""
+
+    title: str  # what the lesson is about, in at least three words
     symptoms: list[str]  # what was seen
-    concluded: str  # what the agent concluded
-    actually: str  # what was really true
     telling_evidence: list[str]  # what should have told the two apart: readings with their numbers
     # checkable conditions, each a metric, a comparison and a number: "VRAM used under 80% of total for 15 min"
     applies_when: list[str] = Field(min_length=1)
     does_not_apply_when: list[str]  # the look-alikes where this lesson would be wrong
     rule_of_thumb: str  # what to do next time, general enough for other nodes and jobs
+
+    @field_validator("title")
+    @classmethod
+    def _real_title(cls, title: str) -> str:
+        if len(title.split()) < 3 or title.strip().strip(".:").lower() in GENERIC_TITLES:
+            raise ValueError("a lesson's title says what it is about, in at least three words")
+        return title
+
+
+class Lesson(LessonDraft):
+    """A lesson as kept in the knowledge base: the model's draft, with what it concluded and what was really true
+    filled in by the backend from the report and the correction, so the two can't be mixed up."""
+
+    concluded: str
+    actually: str
 
     def text(self) -> str:
         """The lesson as plain text for the knowledge base, its title on the first line."""

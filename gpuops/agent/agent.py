@@ -1,6 +1,7 @@
 """The agent's four abilities. It recommends; the backend checks its claims and decides what may happen."""
 
 import json
+import re
 from uuid import uuid4
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -11,13 +12,16 @@ from gpuops.agent.grounding import ground
 from gpuops.agent.loop import AgentUnavailable, ToolLoop, Trace, ask_structured
 from gpuops.agent.tools import Backend, action_tools, read_tools
 from gpuops.domain.agent import AgentLimits
-from gpuops.domain.incidents import Answer, Correction, Finding, IncidentReport, Lesson
+from gpuops.domain.incidents import Answer, Correction, Finding, IncidentReport, Lesson, LessonDraft
 from gpuops.domain.jobs import Job, JobSpec
 from gpuops.domain.monitoring import Anomaly, RuleDraft, Severity
 from gpuops.llm.base import LlmProvider
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 
 __all__ = ["Agent", "AgentUnavailable", "DraftRefused"]  # AgentUnavailable is raised from the loop too
+
+
+GUESSES = ["hidden"]  # words of a guess no tool showed; a lesson that uses one is refused
 
 
 class DraftRefused(Exception):
@@ -107,13 +111,24 @@ class Agent:
         or if the LLM provider fails."""
         if self._ledger.exhausted():
             raise AgentUnavailable("the daily LLM token cap is reached")
-        told = {"your_report": report.model_dump(mode="json"), "what_was_true": correction.model_dump()}
+        names = sorted(n.id for n in self._backend.nodes.list())  # a lesson must hold on any machine
+        told = {
+            "your_report": report.model_dump(mode="json"),
+            "what_was_true": correction.model_dump(),
+            "names_you_must_not_write": names,
+        }
         messages: list[BaseMessage] = [SystemMessage(prompts.LEARN), HumanMessage(json.dumps(told))]
         trace = Trace()
-        lesson = self._loop.run(messages, read_tools(self._backend, trace), self._limits.drafting, Lesson, trace)
-        if lesson is None:
-            raise DraftRefused("the model gave no valid Lesson")
-        return lesson
+        draft = self._loop.run(messages, read_tools(self._backend, trace), self._limits.drafting, LessonDraft, trace)
+        if draft is None:
+            raise DraftRefused("the model gave no valid lesson")
+        written = draft.model_dump_json().lower()
+        if banned := [w for w in [*names, *GUESSES] if re.search(rf"\b{re.escape(w.lower())}\b", written)]:
+            raise DraftRefused(f"the lesson names {', '.join(banned)}")
+        # what was concluded and what was true are facts the backend has: the model doesn't restate them
+        concluded = f"{report.category}: {report.probable_root_cause or 'no cause given'}"
+        actually = f"{correction.category}: {correction.note}" if correction.note else correction.category
+        return Lesson(**draft.model_dump(), concluded=concluded, actually=actually)
 
     def _draft[D: BaseModel](self, schema: type[D], instructions: str, text: str) -> D:
         if self._ledger.exhausted():
