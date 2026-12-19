@@ -7,8 +7,12 @@ import httpx
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable, fits
 from gpuops.domain.decisions import Decision, Question
 
+# GUESSED: the endpoint, Bearer auth and the three question types (noul, choice, score) match TypeSafe's public
+# description, but the body below and the answer fields read in _from_jev were guessed from the test fake, not
+# from Jev's OpenAPI spec. Check them against docs.typesafe.ai with the `integration` tests before relying on Jev;
+# until then a wrong guess only makes Jev unavailable, and each chain moves on to its next answerer.
 JEV_URL = "https://api.typesafe.ai/v1/systemone"
-JEV_MODEL = "jev-latest"
+JEV_MODEL = "jev-latest"  # GUESSED: OpenRouter lists the model as jev-1.13
 
 
 class JevDecisionModel(DecisionModel):
