@@ -1,16 +1,20 @@
 """The LlmProvider contract: a chat model that can bind tools and give structured output. Building one needs no
 network; talking to a real model is opt-in under the `integration` marker."""
 
+import itertools
+import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
+from gpuops.config import LlmConfig
 from gpuops.container import llm_from_env
 from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
@@ -70,6 +74,51 @@ def test_a_request_never_waits_past_the_providers_timeout(provider: Callable[[],
     assert timeout(provider().chat_model()) == 7
 
 
+@pytest.mark.parametrize(
+    ("provider", "cap"),
+    [
+        (lambda: OllamaProvider("http://localhost:11434", "q", max_output_tokens=7), lambda m: m.num_predict),
+        (lambda: OpenAICompatProvider("gpt-5-mini", api_key="k", max_output_tokens=7), lambda m: m.max_tokens),
+        (lambda: AnthropicProvider(api_key="k", max_output_tokens=7), lambda m: m.max_tokens),
+    ],
+    ids=["ollama", "hosted", "claude"],
+)
+def test_an_answer_never_runs_past_the_output_cap(provider: Callable[[], LlmProvider], cap: Any) -> None:
+    llm = provider()
+    assert cap(llm.chat_model()) == 7
+    assert cap(llm.chat_model(timeout_s=3)) == 7  # a shorter timeout keeps the cap
+
+
+@pytest.mark.parametrize("think", [False, True, None])
+def test_ollama_thinks_only_when_asked(think: bool | None) -> None:
+    model: Any = OllamaProvider("http://localhost:11434", "qwen3:8b", think=think).chat_model()
+    assert model.reasoning is think
+
+
+def endless_answer(served: list[int]) -> httpx.MockTransport:
+    """An Ollama server whose model never stops: one token per line, forever."""
+
+    def lines() -> Iterator[bytes]:
+        for n in itertools.count():
+            served.append(n)
+            part = {"model": "q", "created_at": "2026-12-19T00:00:00Z", "done": False}
+            yield (json.dumps(part | {"message": {"role": "assistant", "content": "a"}}) + "\n").encode()
+
+    return httpx.MockTransport(lambda request: httpx.Response(200, content=lines()))
+
+
+@pytest.mark.parametrize("timeout_s", [None, 3])
+def test_a_streamed_answer_stops_at_the_timeout_even_while_tokens_keep_coming(timeout_s: float | None) -> None:
+    served: list[int] = []
+    seconds = itertools.count()  # each look at the clock is one second later
+    llm = OllamaProvider(
+        "http://localhost:11434", "q", timeout_s=5, clock=lambda: next(seconds), transport=endless_answer(served)
+    )
+    with pytest.raises(TimeoutError):
+        llm.chat_model(timeout_s).invoke("status?")
+    assert len(served) <= (timeout_s or 5) + 2  # it stopped reading the stream
+
+
 CLAUDE = {"ANTHROPIC_API_KEY": "k"}
 OLLAMA = {"OLLAMA_URL": "http://pc:11434", "OLLAMA_MODEL": "qwen3:8b"}
 OPENAI = {"LLM_MODEL": "gpt-5-mini", "LLM_API_KEY": "k"}
@@ -98,6 +147,13 @@ def test_a_caller_can_ask_for_a_shorter_timeout_but_never_a_longer_one(provider:
 )
 def test_one_configured_llm_is_used_on_its_own(env: dict[str, str], kind: type[LlmProvider]) -> None:
     assert isinstance(llm_from_env(env), kind)
+
+
+@pytest.mark.parametrize(
+    ("env", "cap"), [(CLAUDE, lambda m: m.max_tokens), (OLLAMA, lambda m: m.num_predict)], ids=["claude", "ollama"]
+)
+def test_configured_llms_get_the_configured_output_cap(env: dict[str, str], cap: Any) -> None:
+    assert cap(llm_from_env(env, LlmConfig(max_output_tokens=7)).chat_model()) == 7
 
 
 def test_configured_llms_coexist_as_one_chain() -> None:

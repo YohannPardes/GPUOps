@@ -63,6 +63,7 @@ def test_sections_left_out_take_their_defaults(tmp_path: Path) -> None:
     assert config.server.tick_interval_s > 0
     assert config.decisions.fast  # every need has a chain
     assert not config.knowledge.docling
+    assert config.llm.max_output_tokens > 0  # every answer is capped
     assert config.knowledge.embeddings_timeout_s >= 120  # a cold Ollama takes longer than 30 s to load the model
 
 

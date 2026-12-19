@@ -26,7 +26,7 @@ from gpuops.agent.tools import Backend
 from gpuops.agent.triage import Triage
 from gpuops.api.app import create_app
 from gpuops.api.services import Services
-from gpuops.config import AppConfig, KnowledgeConfig
+from gpuops.config import AppConfig, KnowledgeConfig, LlmConfig
 from gpuops.decisions.base import DecisionModel
 from gpuops.decisions.fallback import FallbackDecisions
 from gpuops.decisions.jev import JevDecisionModel
@@ -102,6 +102,7 @@ TOP_K = 5  # search hits when the agent gives no k
 # call may be in flight when it runs out, and the concluding call follows. Each takes up to Ollama's 120 s timeout.
 ANSWER_OVERRUN_S = 240
 BOT_QUESTION_WORKERS = 4  # questions the chat bot has the agent answer at once
+DEFAULT_LLM = LlmConfig()  # what every LLM call may produce, when config.yaml is not read (e.g. the evaluation)
 
 
 @dataclass
@@ -144,12 +145,12 @@ def build_dependencies(config: AppConfig, fleet: FleetConfig, env: Mapping[str, 
         channels.append((bot, "info"))
     simulated = fleet.cloud.providers.get("simulated")
     return Dependencies(
-        llm=llm_from_env(env),
+        llm=llm_from_env(env, config.llm),
         notifier=NotificationRouter(channels),
         embedder=_embedder(config.knowledge, env),
         vector_store=_vector_store(config.knowledge),
         clock=lambda: datetime.now(UTC),
-        answerers=answerers_from_env(env),
+        answerers=answerers_from_env(env, config.llm),
         cloud_providers=(
             {"simulated": SimulatedProvider(simulated.offers, fleet.gpu_models)}
             if simulated and simulated.enabled
@@ -314,14 +315,14 @@ def decision_chains(routes: DecisionRoutes, answerers: Mapping[Answerer, Decisio
     }
 
 
-def answerers_from_env(env: Mapping[str, str]) -> dict[Answerer, DecisionModel]:
+def answerers_from_env(env: Mapping[str, str], llm: LlmConfig = DEFAULT_LLM) -> dict[Answerer, DecisionModel]:
     """The answerers that need settings: "jev" when JEV_DECISION_MODEL_KEY is set, "ollama" when OLLAMA_URL and
     OLLAMA_MODEL are. build_system adds the others."""
     answerers: dict[Answerer, DecisionModel] = {}
     if key := env.get("JEV_DECISION_MODEL_KEY"):
         answerers["jev"] = JevDecisionModel(key)
     if "OLLAMA_URL" in env and "OLLAMA_MODEL" in env:
-        answerers["ollama"] = LlmDecisionModel(OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"]))
+        answerers["ollama"] = LlmDecisionModel(_ollama(env, llm))
     return answerers
 
 
@@ -377,19 +378,36 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
             return ReplaySource(Path(node.replay_file), node.id)
 
 
-def llm_from_env(env: Mapping[str, str]) -> LlmProvider:
+def llm_from_env(env: Mapping[str, str], llm: LlmConfig = DEFAULT_LLM) -> LlmProvider:
     """Every LLM the environment configures, tried in this order for each call: Claude (ANTHROPIC_API_KEY, optional
     ANTHROPIC_MODEL), any OpenAI-compatible API (LLM_MODEL, LLM_API_KEY, optional LLM_BASE_URL), then Ollama
     (OLLAMA_URL, OLLAMA_MODEL). ValueError when none is configured."""
     llms: list[LlmProvider] = []
     if key := env.get("ANTHROPIC_API_KEY"):
-        llms.append(AnthropicProvider(key, env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL))
+        llms.append(
+            AnthropicProvider(
+                key, env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL, max_output_tokens=llm.max_output_tokens
+            )
+        )
     if env.get("LLM_MODEL") and env.get("LLM_API_KEY"):
-        llms.append(OpenAICompatProvider(env["LLM_MODEL"], env["LLM_API_KEY"], env.get("LLM_BASE_URL") or None))
+        llms.append(
+            OpenAICompatProvider(
+                env["LLM_MODEL"],
+                env["LLM_API_KEY"],
+                env.get("LLM_BASE_URL") or None,
+                max_output_tokens=llm.max_output_tokens,
+            )
+        )
     if env.get("OLLAMA_URL") and env.get("OLLAMA_MODEL"):
-        llms.append(OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"]))
+        llms.append(_ollama(env, llm))
     if not llms:
         raise ValueError(
             "no LLM configured: set ANTHROPIC_API_KEY, LLM_MODEL and LLM_API_KEY, or OLLAMA_URL and OLLAMA_MODEL"
         )
     return llms[0] if len(llms) == 1 else FallbackLlm(llms)
+
+
+def _ollama(env: Mapping[str, str], llm: LlmConfig) -> OllamaProvider:
+    return OllamaProvider(
+        env["OLLAMA_URL"], env["OLLAMA_MODEL"], max_output_tokens=llm.max_output_tokens, think=llm.think
+    )

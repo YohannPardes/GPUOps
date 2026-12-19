@@ -28,6 +28,13 @@ class KnowledgeConfig(BaseModel):
     docling: bool = False  # PDF and DOCX through Docling, in a worker process; needs `uv sync --group docling`
 
 
+class LlmConfig(BaseModel):
+    """What every LLM call may produce."""
+
+    max_output_tokens: int = Field(default=4096, gt=0)  # per answer, so a runaway model stops
+    think: bool | None = False  # Ollama's thinking mode (e.g. qwen3); None: the model's own default
+
+
 class AppConfig(BaseModel):
     fleet_file: Path
     database: Path  # the SQLite file
@@ -37,6 +44,7 @@ class AppConfig(BaseModel):
     decisions: DecisionRoutes = DecisionRoutes()
     triage: TriageConfig = TriageConfig()
     knowledge: KnowledgeConfig
+    llm: LlmConfig = LlmConfig()
 
 
 def load_config(path: Path) -> AppConfig:

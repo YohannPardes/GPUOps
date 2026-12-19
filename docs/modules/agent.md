@@ -102,12 +102,12 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 | Provider | Defaults |
 |---|---|
-| `AnthropicProvider(api_key, model="claude-opus-5-5")` | `timeout_s=120`, `max_retries=1`, `max_tokens=16000`; structured output in JSON schema mode; server-side refusal fallbacks on |
-| `OpenAICompatProvider(model, api_key, base_url=None)` | `timeout_s=60`, `max_retries=1`; any OpenAI-compatible API |
-| `OllamaProvider(base_url, model)` | `timeout_s=120`, `keep_alive="30m"` |
+| `AnthropicProvider(api_key, model="claude-opus-5-5")` | `timeout_s=120`, `max_retries=1`, `max_output_tokens=4096`; structured output in JSON schema mode; server-side refusal fallbacks on |
+| `OpenAICompatProvider(model, api_key, base_url=None)` | `timeout_s=60`, `max_retries=1`, `max_output_tokens=4096`; any OpenAI-compatible API |
+| `OllamaProvider(base_url, model)` | `timeout_s=120` (also a wall-clock limit on the streamed answer), `keep_alive="30m"`, `max_output_tokens=4096` (`num_predict`), `think=False` |
 | `FallbackLlm(providers)` | tries them in order for every call (plain, with tools, structured); fails only when all fail |
 
-`llm_from_env(env)` in `gpuops/container.py` uses every LLM the environment configures, chained with `FallbackLlm` in this order. It raises `ValueError` when none is set:
+`llm_from_env(env, config.llm)` in `gpuops/container.py` gives each the `llm:` caps of `config.yaml` and uses every LLM the environment configures, chained with `FallbackLlm` in this order. It raises `ValueError` when none is set:
 
 | Variables | Provider |
 |---|---|
