@@ -31,6 +31,11 @@ decisions:                     # answerers to try in order for each need: rules,
   complex: [ollama, llm, rules]
   routing: [rules, jev, llm]
 
+triage:                        # decisions around investigations: triage and dedup (fast), failure cause (cheap),
+                               # the grounding check (quality), Telegram text routing (routing)
+  min_confidence: 0.8          # a decision less sure than this is ignored: investigate, keep the report
+  dedup_window_minutes: 60     # an incident this recent on the same node may be repeated by a new anomaly
+
 knowledge:
   # Any OpenAI-compatible /embeddings API (Claude has none). Default: Ollama on the GPU PC (ollama pull nomic-embed-text).
   # A hosted alternative: https://api.openai.com/v1, text-embedding-3-small, 1536, with EMBEDDINGS_API_KEY set.

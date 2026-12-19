@@ -23,6 +23,7 @@ from gpuops.actions.service import ActionHandler, ActionService
 from gpuops.agent.agent import Agent
 from gpuops.agent.desk import IncidentDesk
 from gpuops.agent.tools import Backend
+from gpuops.agent.triage import Triage
 from gpuops.api.app import create_app
 from gpuops.api.services import Services
 from gpuops.config import AppConfig, KnowledgeConfig
@@ -44,7 +45,7 @@ from gpuops.domain.actions import (
     StopNode,
 )
 from gpuops.domain.agent import AgentLimits
-from gpuops.domain.decisions import Answerer, DecisionRoutes
+from gpuops.domain.decisions import Answerer, DecisionRoutes, TriageConfig
 from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
 from gpuops.domain.monitoring import Anomaly, Severity
@@ -204,6 +205,7 @@ def build_system(
     limits: AgentLimits,
     scheduling: SchedulingConfig | None = None,
     decision_routes: DecisionRoutes | None = None,  # None: the defaults in DecisionRoutes
+    triage: TriageConfig | None = None,  # None: the defaults in TriageConfig
 ) -> System:
     """The control plane on one SQLite file: its API, and the tick a background loop calls every few seconds."""
     clock = deps.clock
@@ -236,7 +238,11 @@ def build_system(
     agent = Agent(llm, backend, limits, ledger)
     answerers: dict[Answerer, DecisionModel] = {"rules": RuleDecisions(), "llm": LlmDecisionModel(llm)}
     decisions = decision_chains(decision_routes or DecisionRoutes(), {**answerers, **deps.answerers})
-    desk = IncidentDesk(agent.investigate, incidents, deps.notifier, knowledge)
+    triage = triage or TriageConfig()
+    screening = Triage(decisions, incidents, clock, triage)
+    if deps.chat_bot is not None:
+        deps.chat_bot.route_with(decisions["routing"], triage.min_confidence)
+    desk = IncidentDesk(agent.investigate, incidents, deps.notifier, knowledge, screening.screen, screening.check)
     monitor = Monitor(rules, metrics, nodes, deps.notifier, clock, fleet.defaults.heartbeat_timeout_s)
     planner = BurstPlanner(scheduler, burst, actions)
     investigated = {j.id for j in scheduler.jobs("failed")}  # failures from before this start are not redone
@@ -324,6 +330,10 @@ class ChatBot(Notifier):
 
     def __init__(self, bot: TelegramBot) -> None:
         self._bot = bot
+
+    def route_with(self, router: DecisionModel, min_confidence: float) -> None:
+        """Tell questions from rule requests with `router`; see TelegramBot.route_with."""
+        self._bot.route_with(router, min_confidence)
 
     def notify(self, notification: Notification) -> None:
         """Show it in the administrator's chat. Raises NotificationFailed."""

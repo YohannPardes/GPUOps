@@ -6,7 +6,10 @@ from functools import partial
 from threading import Event
 from typing import Any, Protocol
 
+from gpuops.decisions.base import DecisionModel, DecisionUnavailable
+from gpuops.domain.decisions import Choice
 from gpuops.domain.incidents import Answer
+from gpuops.domain.monitoring import MonitoringRule
 from gpuops.domain.notifications import Notification
 from gpuops.notify.base import NotificationFailed, Notifier
 from gpuops.telegram.transport import Button, ChatTransport, TransportFailed
@@ -15,6 +18,11 @@ log = logging.getLogger(__name__)
 
 ICONS = {"info": "ℹ️", "warning": "⚠️", "critical": "🚨"}
 VERBS = {"approve": "approved", "reject": "rejected"}  # a button's data is "<verb>:<action id>"
+RULE_COMMAND = "/rule"
+INTENTS = {
+    "question": "a question about the fleet, its jobs or its incidents, to answer",
+    "rule": "a request to watch for something and alert or investigate when it happens (a monitoring rule)",
+}
 
 
 class ApiResponse(Protocol):
@@ -37,7 +45,8 @@ class TelegramBot(Notifier):
 
     - Reports: each notification becomes a message, with Approve / Reject buttons for its action_ids.
     - Approvals: a pressed button approves or rejects the action through the API, and the bot says how it went.
-    - Chat: any text is asked to the agent through POST /api/questions, and the bot replies with its answer."""
+    - Chat: text is asked to the agent through POST /api/questions, and the bot replies with its answer. With a
+      router (route_with), text that asks to watch for something becomes a rule (POST /api/rules/from-text)."""
 
     def __init__(
         self,
@@ -52,6 +61,13 @@ class TelegramBot(Notifier):
         self._api = api
         self._admin = admin_chat_id
         self._background = background
+        self._router: DecisionModel | None = None
+        self._min_confidence = 1.0
+
+    def route_with(self, router: DecisionModel, min_confidence: float) -> None:
+        """Route text with `router` (the "routing" chain): a rule only when it is at least `min_confidence` sure,
+        or the text starts with /rule; a question otherwise."""
+        self._router, self._min_confidence = router, min_confidence
 
     def notify(self, notification: Notification) -> None:
         """Send it to the admin chat. Raises NotificationFailed if the chat service refused it or was down."""
@@ -85,7 +101,7 @@ class TelegramBot(Notifier):
             if incoming.data:
                 self._reply(partial(self._decide, incoming.data))
             elif incoming.text:
-                self._background(partial(self._reply, partial(self._ask, incoming.text)))
+                self._background(partial(self._reply, partial(self._chat, incoming.text)))
 
     def _reply(self, handle: Callable[[], str]) -> None:
         try:
@@ -110,6 +126,33 @@ class TelegramBot(Notifier):
         if response.status_code == 404:
             return f"Action {action_id} no longer exists."
         raise RuntimeError(f"the API answered {response.status_code}")
+
+    def _chat(self, text: str) -> str:
+        if text.startswith(RULE_COMMAND):
+            return self._create_rule(text.removeprefix(RULE_COMMAND).strip())
+        return self._create_rule(text) if self._intent(text) == "rule" else self._ask(text)
+
+    def _intent(self, text: str) -> str:
+        """The router's sure answer; "question" when there is none. Hard logic: a text ending in ? is a question."""
+        if self._router is None:
+            return "question"
+        intent = Choice(instructions="What does the administrator want?", options=INTENTS)
+        if text.rstrip().endswith("?"):
+            intent.default = "question"
+        try:
+            decision = self._router.decide({"message": text}, {"intent": intent})["intent"]
+        except DecisionUnavailable:
+            return "question"
+        return str(decision.value) if decision.confidence >= self._min_confidence else "question"
+
+    def _create_rule(self, text: str) -> str:
+        response = self._api.post("/api/rules/from-text", json={"text": text})
+        if response.status_code == 422:
+            return "I could not turn that into a rule. Say what to watch, when, and whether to alert or investigate."
+        if response.status_code != 201:
+            raise RuntimeError(f"the API answered {response.status_code}")
+        rule = MonitoringRule.model_validate(response.json())
+        return f"Rule created: {rule.name} ({rule.id})."
 
     def _ask(self, question: str) -> str:
         response = self._api.post("/api/questions", json={"question": question})

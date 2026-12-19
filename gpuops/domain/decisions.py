@@ -49,3 +49,19 @@ class DecisionRoutes(BaseModel):
     quality: list[Answerer] = Field(default=["llm", "ollama", "rules"], min_length=1)
     complex: list[Answerer] = Field(default=["ollama", "llm", "rules"], min_length=1)
     routing: list[Answerer] = Field(default=["rules", "jev", "llm"], min_length=1)
+
+
+class TriageConfig(BaseModel):
+    """The triage section of config.yaml: how sure a decision must be before the system acts on it."""
+
+    min_confidence: float = Field(default=0.8, ge=0, le=1)  # below it, the safe default wins (investigate, keep)
+    dedup_window_minutes: float = Field(default=60, gt=0)  # incidents this recent on the same node may be repeats
+
+
+class Screening(BaseModel):
+    """Whether an anomaly or a failed job is worth the agent's investigation, and why not."""
+
+    investigate: bool
+    reason: str = ""  # why it isn't investigated
+    duplicate_of: str | None = None  # the incident it repeats
+    failure: str | None = None  # a failed job's classified cause

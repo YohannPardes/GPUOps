@@ -7,12 +7,10 @@ import httpx
 from gpuops.decisions.base import DecisionModel, DecisionUnavailable, fits
 from gpuops.domain.decisions import Decision, Question
 
-# GUESSED: the endpoint, Bearer auth and the three question types (noul, choice, score) match TypeSafe's public
-# description, but the body below and the answer fields read in _from_jev were guessed from the test fake, not
-# from Jev's OpenAPI spec. Check them against docs.typesafe.ai with the `integration` tests before relying on Jev;
-# until then a wrong guess only makes Jev unavailable, and each chain moves on to its next answerer.
+# The request and answers follow POST /v1/systemone in api.typesafe.ai/openapi.json, as TypeSafe's own SDK
+# (typesafe-sdk 0.7.6) generates it. jev-latest is the alias of the newest Jev (jev-1.13 when this was written).
 JEV_URL = "https://api.typesafe.ai/v1/systemone"
-JEV_MODEL = "jev-latest"  # GUESSED: OpenRouter lists the model as jev-1.13
+JEV_MODEL = "jev-latest"
 
 
 class JevDecisionModel(DecisionModel):
@@ -39,12 +37,12 @@ class JevDecisionModel(DecisionModel):
 
 
 def _to_jev(question: Question) -> dict[str, Any]:
-    """Jev calls a yes/no question "noul" and a choice's options its "criteria"."""
+    """Jev calls a yes/no question "noul", and a choice's options or a score's levels (lowest first) its "criteria"."""
     if question.type == "yes_no":
         return {"type": "noul", "instructions": question.instructions}
     if question.type == "choice":
         return {"type": "choice", "instructions": question.instructions, "criteria": question.options}
-    return {"type": "score", "instructions": question.instructions, "levels": question.levels}
+    return {"type": "score", "instructions": question.instructions, "criteria": question.levels}
 
 
 def _from_jev(answer: dict[str, Any]) -> Decision:

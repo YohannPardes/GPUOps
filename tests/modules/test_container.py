@@ -33,7 +33,15 @@ from gpuops.fleet.config import load_fleet
 from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
 from gpuops.knowledge.vector_store import InMemoryVectorStore
 from gpuops.telegram.transport import Button
-from tests.fakes import ChatUser, FakeClock, FakeControlPlaneApi, FakeLlm, HashEmbedder, UnavailableDecisions
+from tests.fakes import (
+    ChatUser,
+    FakeClock,
+    FakeControlPlaneApi,
+    FakeLlm,
+    HashEmbedder,
+    ScriptedDecisions,
+    UnavailableDecisions,
+)
 from tests.modules.test_config import valid
 
 ADMIN = 1001
@@ -113,6 +121,27 @@ def system_with(chat_model: FakeLlm, tmp_path: Path, **answerers: DecisionModel)
         answerers=cast(dict[Answerer, DecisionModel], answerers),
     )
     return dict(build_system(FLEET, tmp_path / "gpuops.db", "token-0123456789", deps, LIMITS).decisions)
+
+
+def test_the_chat_bot_routes_text_with_the_routing_chain(tmp_path: Path) -> None:
+    user, plane = ChatUser(), FakeControlPlaneApi()
+    bot = build_bot(user, plane.client, ADMIN)
+    jev = ScriptedDecisions(choose="rule", confidence=0.95)  # routing tries rules, then jev
+    deps = Dependencies(
+        llm=FakeLlm(),
+        notifier=bot,
+        embedder=HashEmbedder(),
+        vector_store=InMemoryVectorStore(),
+        clock=FakeClock(),
+        answerers={"jev": jev},
+        chat_bot=bot,
+    )
+    build_system(FLEET, tmp_path / "gpuops.db", "token-0123456789", deps, LIMITS)
+
+    user.says(ADMIN, "Tell me when GPU 0 goes over 85 C")
+    bot.poll()
+
+    assert plane.rule_requests == ["Tell me when GPU 0 goes over 85 C"]
 
 
 def test_the_system_answers_decisions_with_its_chat_model(tmp_path: Path) -> None:

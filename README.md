@@ -50,7 +50,7 @@ The variables in `.env`:
 | `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | | Any OpenAI-compatible chat API. |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | | Ollama, for example `http://<gpu-pc>:11434` and `qwen3:8b`. |
 | `EMBEDDINGS_API_KEY` | if your embeddings API needs one | Not needed for Ollama. |
-| `JEV_DECISION_MODEL_KEY` | no | The Jev decision model (TypeSafe), first answerer of the `fast` decision chain. No step asks the chains yet. |
+| `JEV_DECISION_MODEL_KEY` | no | The Jev decision model (TypeSafe), first answerer of the `fast` decision chain (triage and dedup of investigations). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID` | no | Turn the Telegram bot on. The chat id must be your private chat with the bot ([setup](docs/modules/telegram.md#setup)). |
 | `NTFY_TOPIC_URL`, `NTFY_TOKEN` | no | Phone push for critical alerts through [ntfy](https://ntfy.sh). |
 

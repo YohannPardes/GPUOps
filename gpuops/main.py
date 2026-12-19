@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> None:
         config.agent,
         config.scheduling,
         config.decisions,
+        config.triage,
     )
     server = config.server
     serve = partial(uvicorn.run, system.api, host=server.host, port=server.port)

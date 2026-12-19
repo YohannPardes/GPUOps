@@ -34,6 +34,7 @@ The bot is an **HTTP client of the control plane**: it calls the public API and 
   - A press calls `POST /api/actions/{id}/approve|reject`. The bot replies "approved/rejected" on 200, "already decided" on 409 and "no longer exists" on 404.
   - Unknown button data gets the reply "That button is out of date."
   - Text is sent to `POST /api/questions`. The bot replies with `Answer.answer`, plus "Incident filed: <id>" when `related_incident_id` is set.
+  - Text the `routing` decision chain is sure asks to watch for something, or that starts with `/rule`, goes to `POST /api/rules/from-text` instead. The bot replies with the new rule's name and id. `build_system` gives the bot that chain through `route_with`.
   - Any other API failure is logged, and the user gets "Sorry, GPUOps could not handle that."
   - A reply that can't be sent is logged, and the rest of the batch is still handled.
   - `poll()` raises `TransportFailed` only when `receive()` failed.
