@@ -129,9 +129,9 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 `fits(question, decision)` checks the value's type and range. There are four implementations:
 
-- **`JevDecisionModel(api_key)`** posts to `https://api.typesafe.ai/v1/systemone` with model `jev-latest` and a 15 s timeout.
+- **`JevDecisionModel(api_key)`** posts to `https://api.typesafe.ai/v1/systemone` with model `jev-latest` and a 15 s timeout. The format follows TypeSafe's OpenAPI spec, as their `typesafe-sdk` generates it.
   - Yes/no questions go over the wire as `noul`, and the answer is yes when its probability is at least 0.5.
-  - A choice's options go over the wire as `criteria`.
+  - A choice's options, and a score's levels (lowest first), go over the wire as `criteria`.
   - It is unavailable on an HTTP error, a malformed answer, or answers that don't fit the questions.
   - The key comes from `JEV_DECISION_MODEL_KEY`: `answerers_from_env` adds the `jev` answerer when it is set.
 - **`LlmDecisionModel(llm)`** asks the chat model for structured output. It is unavailable if the call fails, or if the answers miss a key or don't fit. An Ollama answerer is the same class given an Ollama provider.
@@ -139,6 +139,20 @@ It checks where each piece of evidence came from, not what the evidence says.
 - **`FallbackDecisions(models)`** returns the first model's answers that don't raise. It is unavailable if none answers.
 
 `DecisionRoutes`, the `decisions` section of config.yaml, lists the answerers to try for each need: `fast`, `cheap`, `quality`, `complex` and `routing`.
+
+### Who asks them
+
+A decision below `triage.min_confidence` (config.yaml, default 0.8), or a chain that can't answer, leaves the safe default.
+
+| Caller | Chain | Question | Effect when sure |
+|---|---|---|---|
+| `Triage.screen` (`gpuops/agent/triage.py`), before each investigation | `fast` | Is this a repeat of an incident on the same node in the last `dedup_window_minutes`? | not investigated, nothing filed |
+| same | `fast` | Does this non-critical anomaly need investigating? | no: not investigated |
+| same, failed jobs | `cheap` | Why did the job fail (its own bug, GPU memory, driver, hardware, interrupted, unknown)? | its own bug: the admin is told, no agent run |
+| `Triage.check`, on each report | `quality` | Does the evidence support the probable root cause? (hard-coded yes) | no: insufficient evidence, confidence low |
+| `TelegramBot.route_with`, on chat text | `routing` | A question, or a monitoring rule to create? (`/rule ...` and a trailing `?` are the hard logic) | rule: `POST /api/rules/from-text` |
+
+`IncidentDesk` takes `screen` and `check`; `build_system` passes `Triage`'s, and gives the chat bot the routing chain.
 
 ## Configuration
 
@@ -165,24 +179,24 @@ Module tests use `FakeLlm` from `tests/fakes.py`. It knows no prompts or tool na
 - `test_incident_desk.py`
 - `test_llm.py`: one contract suite over Ollama, hosted and the fake, plus the env switch and timeouts
 - `test_llm_metering.py`
-- `test_decisions.py`: one contract suite over Jev (on an `httpx.MockTransport`), the LLM and the fallback
+- `test_decisions.py`: one contract suite over Jev (on an `httpx.MockTransport` checking TypeSafe's schema), the LLM and the fallback, and real Jev under `integration`
+- `test_triage.py`: screening and the grounding check, on `ScriptedDecisions`
 
 Run them with:
 
 ```
 uv run pytest tests/modules/test_agent.py tests/modules/test_tool_loop.py tests/modules/test_grounding.py \
-  tests/modules/test_agent_tools.py tests/modules/test_incident_desk.py tests/modules/test_llm.py tests/modules/test_llm_metering.py tests/modules/test_decisions.py
+  tests/modules/test_agent_tools.py tests/modules/test_incident_desk.py tests/modules/test_llm.py tests/modules/test_llm_metering.py tests/modules/test_decisions.py tests/modules/test_triage.py
 ```
 
 Real models and Jev are opt-in with `uv run pytest -m integration`. That needs the LLM variables above, or `JEV_DECISION_MODEL_KEY`.
 
 ## Known limits
 
-- **Decision chains are built but unused.** `build_system` turns `DecisionRoutes` into one `FallbackDecisions` chain per need (`System.decisions`), with `rules` and `llm` always present and `jev` and `ollama` added from the environment, but no step asks the chains yet.
 - **Time budget.** A run can overrun `timeout_s` only by its conclusion, which always gets at least `CONCLUDE_MIN_S` (15 s). A call that times out makes the agent unavailable for that run.
 - **Drafting budget.** Only `limits.drafting.timeout_s` is used: a draft is one call, with that request timeout.
 - **Grounding** checks where evidence came from, not what it says.
 - **The cap doesn't stop the LLM decision answerer.** Past the daily cap, `LlmDecisionModel` still calls the LLM: the meter counts its tokens but doesn't refuse. That contradicts the `daily_tokens` comment ("only deterministic work and Jev continue").
 - **"Jev is never the only one" isn't enforced.** `DecisionRoutes` says so, but a route of just `["jev"]` validates.
-- **Guessed Jev format.** The Jev request and answer format is inferred from the test fake, and only the integration test checks it.
+- **`complex` has no caller yet.**
 - **Full scans.** `get_job_profile` reads every job in the store.

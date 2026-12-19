@@ -20,6 +20,7 @@ from gpuops.api.schemas import JobView
 from gpuops.container import Dependencies, System, build_system
 from gpuops.domain.actions import ActionProposal
 from gpuops.domain.agent import AgentLimits, Budget
+from gpuops.domain.decisions import Answerer
 from gpuops.domain.fleet import FleetConfig, NodeView
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import NodeOrders, SchedulingConfig
@@ -152,9 +153,10 @@ def telemetry(node_id: str, at: datetime, **o: Any) -> dict[str, Any]:
 
 @pytest.fixture
 def make_e2e(tmp_path: Path) -> MakeE2E:
-    """Builds the system around a FakeLlm; keyword arguments go to FakeLlm."""
+    """Builds the system around a FakeLlm; keyword arguments go to FakeLlm. `answerers` replace the decision
+    answerers, which are otherwise all down."""
 
-    def make(**llm: Any) -> E2E:
+    def make(answerers: dict[Answerer, Any] | None = None, **llm: Any) -> E2E:
         clock, notifier, fake_llm = FakeClock(), RecordingNotifier(), FakeLlm(**llm)
         deps = Dependencies(
             llm=fake_llm,
@@ -163,7 +165,7 @@ def make_e2e(tmp_path: Path) -> MakeE2E:
             vector_store=InMemoryVectorStore(),
             clock=clock,
             # every answerer is down, so each decision ends on its hard-coded answer or the caller's safe default
-            answerers={name: UnavailableDecisions() for name in ("jev", "llm", "ollama")},
+            answerers=answerers or {name: UnavailableDecisions() for name in ("jev", "llm", "ollama")},
             cloud_providers={
                 "simulated": SimulatedProvider(FLEET.cloud.providers["simulated"].offers, FLEET.gpu_models)
             },

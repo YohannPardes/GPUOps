@@ -6,6 +6,7 @@ import pytest
 
 from gpuops.agent.desk import IncidentDesk
 from gpuops.agent.loop import AgentUnavailable
+from gpuops.domain.decisions import Screening
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import Job, JobSpec
 from gpuops.domain.monitoring import Anomaly
@@ -87,3 +88,35 @@ def test_filing_the_same_report_again_keeps_one_copy(times: int) -> None:
 
     assert store.list() == [REPORT]
     assert {h.chunk.metadata.doc_id for h in kb.search("CUDA out of memory", k=10)} == {"INC-1"}
+
+
+# --- screening and the last check ---
+
+
+def test_a_screened_out_repeat_is_neither_investigated_nor_filed() -> None:
+    store, notifier = InMemoryIncidentStore(), RecordingNotifier()
+    repeat = Screening(investigate=False, reason="a repeat of INC-0", duplicate_of="INC-0")
+    desk = IncidentDesk(unavailable, store, notifier, knowledge(), lambda about: repeat)
+
+    assert desk.investigate(FAILED) is None  # and the agent wasn't asked: unavailable would have logged it
+    assert (store.list(), notifier.sent) == ([], [])
+
+
+def test_a_job_screened_out_on_its_own_bug_is_still_told() -> None:
+    store, notifier = InMemoryIncidentStore(), RecordingNotifier()
+    bug = Screening(investigate=False, reason="a bug or bad input in the job's own code", failure="job_bug")
+    desk = IncidentDesk(lambda about: REPORT, store, notifier, knowledge(), lambda a: bug)
+
+    assert desk.investigate(FAILED) is None
+    assert store.list() == []
+    [told] = notifier.sent
+    assert "job-1" in told.title + told.text and bug.reason in told.text
+
+
+def test_the_checked_report_is_the_one_filed() -> None:
+    store = InMemoryIncidentStore()
+    doubted = REPORT.model_copy(update={"probable_root_cause": None})
+    desk = IncidentDesk(lambda about: REPORT, store, RecordingNotifier(), knowledge(), check=lambda r: doubted)
+
+    assert desk.investigate(FAILED) == doubted
+    assert store.list() == [doubted]

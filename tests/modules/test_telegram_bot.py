@@ -10,7 +10,7 @@ from gpuops.domain.notifications import Notification
 from gpuops.notify.base import NotificationFailed
 from gpuops.telegram.bot import TelegramBot
 from gpuops.telegram.transport import Button, Incoming, TransportFailed
-from tests.fakes import ChatUser, FakeControlPlaneApi
+from tests.fakes import ChatUser, FakeControlPlaneApi, ScriptedDecisions
 
 ADMIN, STRANGER = 1001, 666
 
@@ -217,3 +217,48 @@ def test_running_rides_out_an_unreachable_chat_and_stops_when_asked() -> None:
 
     assert plane.questions == ["still there?"]
     assert chat.receives == 3
+
+
+# --- routing text: a question, or a rule to create ---
+
+WATCH = "Tell me when GPU 0 goes over 85 C"
+
+
+def test_text_routed_as_a_rule_creates_it_and_says_which() -> None:
+    plane = FakeControlPlaneApi()
+    bot, user = make(plane)
+    bot.route_with(ScriptedDecisions(choose="rule"), min_confidence=0.8)
+
+    user.says(ADMIN, WATCH)
+    bot.poll()
+
+    assert (plane.rule_requests, plane.questions) == ([WATCH], [])
+    [reply] = replies(user, 0)
+    assert "GPU over 85 C" in reply and "rule-1" in reply
+
+
+@pytest.mark.parametrize(
+    "router",
+    [ScriptedDecisions(choose="rule", confidence=0.5), ScriptedDecisions(down=True), ScriptedDecisions(choose="ques")],
+    ids=["unsure", "down", "a-question"],
+)
+def test_text_not_surely_a_rule_is_asked_as_a_question(router: ScriptedDecisions) -> None:
+    plane = FakeControlPlaneApi()
+    bot, user = make(plane)
+    bot.route_with(router, min_confidence=0.8)
+
+    user.says(ADMIN, WATCH)
+    bot.poll()
+
+    assert (plane.questions, plane.rule_requests) == ([WATCH], [])
+
+
+def test_slash_rule_is_a_rule_whatever_the_router_can_say() -> None:
+    plane = FakeControlPlaneApi()
+    bot, user = make(plane)
+    bot.route_with(ScriptedDecisions(down=True), min_confidence=0.8)
+
+    user.says(ADMIN, f"/rule {WATCH}")
+    bot.poll()
+
+    assert plane.rule_requests == [WATCH]

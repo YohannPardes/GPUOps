@@ -6,7 +6,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from gpuops.domain.agent import AgentLimits
-from gpuops.domain.decisions import DecisionRoutes
+from gpuops.domain.decisions import DecisionRoutes, TriageConfig
 from gpuops.domain.jobs import SchedulingConfig
 
 
@@ -35,6 +35,7 @@ class AppConfig(BaseModel):
     agent: AgentLimits
     scheduling: SchedulingConfig = SchedulingConfig()
     decisions: DecisionRoutes = DecisionRoutes()
+    triage: TriageConfig = TriageConfig()
     knowledge: KnowledgeConfig
 
 

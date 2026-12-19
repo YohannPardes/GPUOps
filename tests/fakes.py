@@ -303,6 +303,32 @@ class UnavailableDecisions(DecisionModel):
         raise DecisionUnavailable("no decision model in tests")
 
 
+class ScriptedDecisions(DecisionModel):
+    """A decision model with fixed views, blind to question keys: every yes/no gets `yes_no`, every choice the first
+    option whose description contains `choose` (unavailable if none does), every score its top level. `asked`
+    records each call's questions; `down` makes it unavailable."""
+
+    def __init__(self, yes_no: bool = True, choose: str = "", confidence: float = 0.9, down: bool = False) -> None:
+        self.yes_no, self.choose, self.confidence, self.down = yes_no, choose.lower(), confidence, down
+        self.asked: list[dict[str, Question]] = []
+
+    def decide(self, state: dict[str, Any], questions: dict[str, Question]) -> dict[str, Decision]:
+        self.asked.append(questions)
+        if self.down:
+            raise DecisionUnavailable("scripted to be down")
+        return {key: Decision(value=self._value(q), confidence=self.confidence) for key, q in questions.items()}
+
+    def _value(self, question: Question) -> bool | str | float:
+        if question.type == "yes_no":
+            return self.yes_no
+        if question.type == "score":
+            return float(len(question.levels) - 1)
+        picked = [key for key, meaning in question.options.items() if self.choose and self.choose in meaning.lower()]
+        if not picked:
+            raise DecisionUnavailable(f"no option mentions {self.choose!r}")
+        return picked[0]
+
+
 class InMemoryJobStore(JobStore):
     def __init__(self, *jobs: Job) -> None:
         self._jobs = {job.id: job for job in jobs}
@@ -486,7 +512,7 @@ class ChatUser(ChatTransport):
 
 
 class FakeControlPlaneApi:
-    """The control plane's HTTP API for its clients: actions to approve or reject, and questions.
+    """The control plane's HTTP API for its clients: actions to approve or reject, questions, and rules from text.
     `client` is what a client is given; `calls` lists every request as "METHOD /path"."""
 
     def __init__(self, pending: Sequence[str] = (), answer: str = "All good.", failing: bool = False) -> None:
@@ -495,6 +521,7 @@ class FakeControlPlaneApi:
         self.failing = failing  # every request answers 500
         self.calls: list[str] = []
         self.questions: list[str] = []
+        self.rule_requests: list[str] = []
         self.client = httpx.Client(transport=httpx.MockTransport(self._handle), base_url="http://control-plane")
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
@@ -506,6 +533,11 @@ class FakeControlPlaneApi:
             self.questions.append(json.loads(request.content)["question"])
             grounded = {"evidence": [], "knowledge_sources": [], "confidence": "high", "insufficient_evidence": False}
             return httpx.Response(200, json={"answer": self.answer, **grounded})
+        if parts == ["api", "rules", "from-text"]:
+            self.rule_requests.append(json.loads(request.content)["text"])
+            condition = {"metric": "gpu_temperature_c", "op": ">", "threshold": 85}
+            rule = {"id": "rule-1", "created_by": "user", "name": "GPU over 85 C", "conditions": [condition]}
+            return httpx.Response(201, json=rule | {"severity": "warning", "action": "notify"})
         if parts[:2] == ["api", "actions"] and len(parts) == 4:
             action_id, verb = parts[2], parts[3]
             if action_id not in self.status:

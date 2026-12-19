@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable
 
 from gpuops.agent.loop import AgentUnavailable
+from gpuops.domain.decisions import Screening
 from gpuops.domain.incidents import IncidentReport
 from gpuops.domain.jobs import Job
 from gpuops.domain.knowledge import DocMetadata
@@ -24,17 +25,29 @@ class IncidentDesk:
         store: IncidentStore,
         notifier: Notifier,
         knowledge: KnowledgeBase,
+        screen: Callable[[Anomaly | Job], Screening] = lambda about: Screening(investigate=True),
+        check: Callable[[IncidentReport], IncidentReport] = lambda report: report,
     ) -> None:
-        """investigate: the agent's investigation, which raises AgentUnavailable when the LLM can't be reached."""
+        """investigate: the agent's investigation, which raises AgentUnavailable when the LLM can't be reached.
+        screen: whether it is worth investigating (Triage.screen); check: the report's last check (Triage.check)."""
         self._investigate = investigate
+        self._screen = screen
+        self._check = check
         self._store = store
         self._notifier = notifier
         self._knowledge = knowledge
 
     def investigate(self, about: Anomaly | Job) -> IncidentReport | None:
-        """Investigate and file the report. None when the agent is unavailable: that is logged, nothing is filed."""
+        """Investigate and file the checked report. None when the agent is unavailable: that is logged, nothing is
+        filed. None too when screened out: nothing is filed, and a failed job that is no repeat is told as it is."""
+        screening = self._screen(about)
+        if not screening.investigate:
+            log.info("not investigating %s: %s", about, screening.reason)
+            if isinstance(about, Job) and screening.duplicate_of is None:  # a repeat was told already
+                self._tell(Notification(severity="warning", title=f"Job {about.id} failed", text=screening.reason))
+            return None
         try:
-            report = self._investigate(about)
+            report = self._check(self._investigate(about))
         except AgentUnavailable:
             log.warning("could not investigate %s: the agent is unavailable", about, exc_info=True)
             return None
@@ -54,10 +67,7 @@ class IncidentDesk:
             node_id=report.node_id,
             incident_id=report.incident_id,
         )
-        try:
-            self._notifier.notify(note)
-        except NotificationFailed:
-            log.exception("incident %s not delivered", report.incident_id)
+        self._tell(note)
         metadata = DocMetadata(
             doc_id=report.incident_id, kind="incident", source="gpuops", title=title, error_category=report.category
         )
@@ -65,6 +75,12 @@ class IncidentDesk:
             self._knowledge.ingest(_as_text(report, title, cause).encode(), "text/plain", metadata)
         except Exception:
             log.exception("incident %s not added to the knowledge base", report.incident_id)
+
+    def _tell(self, note: Notification) -> None:
+        try:
+            self._notifier.notify(note)
+        except NotificationFailed:
+            log.exception("notification %r not delivered", note.title)
 
 
 def _as_text(report: IncidentReport, title: str, cause: str) -> str:

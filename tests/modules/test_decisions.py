@@ -30,10 +30,20 @@ QUESTIONS: dict[str, Question] = {
 
 
 def jev_server(request: httpx.Request) -> httpx.Response:
-    """Answers like the documented Jev API: noul, choice and score answers for whatever is asked."""
-    asked = json.loads(request.content)["questions"]
+    """Answers like Jev's API (POST /v1/systemone in api.typesafe.ai/openapi.json, as TypeSafe's typesafe-sdk
+    0.7.6 generates it): noul, choice and score answers for whatever is asked. A request off that schema gets a 422."""
+    body = json.loads(request.content)
+    if request.headers.get("Authorization") != "Bearer test-key" or not isinstance(body.get("model"), str):
+        return httpx.Response(401 if "Authorization" not in request.headers else 422)
+    asked = body["questions"]
     answers: dict[str, Any] = {}
     for key, q in asked.items():
+        if set(q) - {"type", "instructions", "criteria"}:
+            return httpx.Response(422)  # the API forbids extra fields
+        if q["type"] == "choice" and not isinstance(q.get("criteria"), dict):
+            return httpx.Response(422)
+        if q["type"] == "score" and not (isinstance(q.get("criteria"), list) and q["criteria"]):
+            return httpx.Response(422)  # a score's levels are its "criteria", lowest first
         if q["type"] == "noul":
             answers[key] = {"type": "noul", "noul": 0.9}
         elif q["type"] == "choice":
@@ -41,13 +51,16 @@ def jev_server(request: httpx.Request) -> httpx.Response:
             probabilities = {o: (0.8 if i == 0 else 0.2 / (len(options) - 1)) for i, o in enumerate(options)}
             answers[key] = {"type": "choice", "choice": options[0], "confidence": 0.8, "probabilities": probabilities}
         else:
+            levels = {str(i): level for i, level in enumerate(q["criteria"])}
             answers[key] = {
                 "type": "score",
                 "score": 1.7,
                 "confidence": 0.6,
+                "legend": levels,
                 "probabilities": {"0": 0.1, "1": 0.2, "2": 0.7},
             }
-    return httpx.Response(200, json={"model": "jev-latest", "answers": answers, "usage": {}})
+    usage = {"input_tokens": 120, "output_tokens": 12}
+    return httpx.Response(200, json={"model": "jev-1.13", "answers": answers, "usage": usage})
 
 
 def jev(healthy: bool) -> DecisionModel:
@@ -69,7 +82,18 @@ def fallback(healthy: bool) -> DecisionModel:
     return FallbackDecisions([UnavailableDecisions(), jev(healthy)])
 
 
-@pytest.fixture(params=[jev, llm, fallback], ids=["jev", "llm", "fallback"])
+def real_jev(healthy: bool) -> DecisionModel:
+    """Jev itself, with JEV_DECISION_MODEL_KEY; unhealthy is a key it refuses."""
+    key = os.environ.get("JEV_DECISION_MODEL_KEY")
+    if not key:
+        pytest.skip("JEV_DECISION_MODEL_KEY is not set")
+    return JevDecisionModel(key if healthy else "not-a-key")
+
+
+@pytest.fixture(
+    params=[jev, llm, fallback, pytest.param(real_jev, marks=pytest.mark.integration)],
+    ids=["jev", "llm", "fallback", "real-jev"],
+)
 def make(request: pytest.FixtureRequest) -> Callable[[bool], DecisionModel]:
     factory: Callable[[bool], DecisionModel] = request.param
     return factory
@@ -192,11 +216,8 @@ def test_a_chain_where_nothing_answers_is_unavailable() -> None:
 
 
 @pytest.mark.integration
-def test_the_real_jev_api_follows_the_contract() -> None:
-    key = os.environ.get("JEV_DECISION_MODEL_KEY")
-    if not key:
-        pytest.skip("JEV_DECISION_MODEL_KEY is not set")
-    decisions = JevDecisionModel(key).decide(STATE, QUESTIONS)
+def test_the_real_jev_reads_an_out_of_memory_failure() -> None:
+    decisions = real_jev(True).decide(STATE, QUESTIONS)
 
     assert decisions["category"].value == "cuda_oom"
     assert decisions["investigate"].value is True

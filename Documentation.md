@@ -275,8 +275,6 @@ threshold yet, and a job that failed on its own bug.
   off.
 - **The API trusts its network.** Only the node agents' routes need a token. The other routes are meant for the LAN
   and the Telegram bot on the same host, not the internet.
-- **Decision chains are built but unused.** `build_system` builds the `decisions` chains (rules, Jev, LLM, Ollama)
-  from `config.yaml`, but no step asks them yet.
 - **No idle stop for cloud nodes.** `cloud.idle_stop_minutes` is in `fleet.yaml`, but a rented node is stopped only
   through an approved `stop_node`.
 - **Investigations run inside the tick.** A long investigation delays the next cycle; there is no worker pool.
