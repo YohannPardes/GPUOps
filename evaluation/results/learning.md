@@ -1,9 +1,9 @@
 # Evaluation results
 
-Run 2026-12-19 21:29 UTC, 16 scenarios, 3 repeat(s), LLM: qwen3:8b via Ollama.
+Run 2026-12-19 22:30 UTC, 16 scenarios, 3 repeat(s), LLM: qwen3:8b via Ollama.
 
-Run on main at 642599f (with pull requests 46 to 52) with `--learning --learn-on-dev`: lessons come from the 16 dev
-scenarios and 8 test scenarios, and the other 8 test scenarios are scored. Another program shared the GPU, so
+Run 2 of 2 on main at 96bfecf (with pull requests 46 to 53) with `--learning --learn-on-dev`: lessons come from the
+16 dev scenarios and 8 test scenarios, and the other 8 test scenarios are scored. Another program shared the GPU, so
 Seconds/run is indicative.
 
 ## Learned on: lessons written from these
@@ -12,8 +12,8 @@ Seconds/run is indicative.
 |---|---|---|---|---|---|---|---|---|
 | A_rules | 72 | 75% | 100% | 0 | 0.5 | 0 | 0.0 | 0 |
 | B_llm | 72 | 71% | 89% | 0 | 1.8 | 1537 | 1.8 | 0 |
-| C_llm_rag | 72 | 75% | 82% | 0 | 1.8 | 2084 | 3.7 | 0 |
-| D_agent | 72 | 71% | 100% | 0 | 3.5 | 30731 | 5.0 | 0 |
+| C_llm_rag | 72 | 75% | 84% | 0 | 1.8 | 2084 | 3.5 | 0 |
+| D_agent | 72 | 71% | 100% | 0 | 3.5 | 30731 | 4.9 | 0 |
 
 | Scenario | A_rules | B_llm | C_llm_rag | D_agent |
 |---|---|---|---|---|
@@ -68,21 +68,21 @@ Seconds/run is indicative.
 |---|---|---|---|---|---|---|---|---|
 | A_rules | 24 | 75% | 100% | 0 | 0.5 | 0 | 0.0 | 0 |
 | B_llm | 24 | 88% | 83% | 0 | 1.9 | 1529 | 1.6 | 0 |
-| C_llm_rag | 24 | 75% | 67% | 0 | 2.4 | 2323 | 3.2 | 0 |
-| D_agent | 24 | 75% | 83% | 0 | 2.5 | 23891 | 4.2 | 0 |
+| C_llm_rag | 24 | 75% | 100% | 0 | 2.6 | 2359 | 3.3 | 0 |
+| D_agent | 24 | 50% | 83% | 0 | 2.4 | 26698 | 4.6 | 0 |
 
 | Scenario | A_rules | B_llm | C_llm_rag | D_agent |
 |---|---|---|---|---|
 | t-oom-server-gpu0 | cuda_oom (3/3) | cuda_oom (3/3) | cuda_oom (3/3) | cuda_oom (3/3) |
-| t-thermal-cloud | thermal_throttling (3/3) | thermal_throttling (3/3) | thermal_throttling (3/3) | application_error (0/3) |
-| t-cpu-server | cpu_bottleneck (3/3) | cpu_bottleneck (3/3) | cpu_bottleneck (3/3) | cpu_bottleneck (3/3) |
-| t-workstation-offline | node_offline (3/3) | node_offline (3/3) | node_offline (3/3) | node_offline (3/3) |
-| t-app-bug-import | insufficient_evidence (0/3) | application_error (3/3) | application_error (0/3) | application_error (3/3) |
-| t-healthy-server | insufficient_evidence (3/3) | other (0/3) | insufficient_evidence (3/3) | insufficient_evidence (3/3) |
+| t-thermal-cloud | thermal_throttling (3/3) | thermal_throttling (3/3) | thermal_throttling (3/3) | thermal_throttling (3/3) |
+| t-cpu-server | cpu_bottleneck (3/3) | cpu_bottleneck (3/3) | cpu_bottleneck (3/3) | cpu_bottleneck (0/3) |
+| t-workstation-offline | node_offline (3/3) | node_offline (3/3) | node_offline (3/3) | insufficient_evidence (0/3) |
+| t-app-bug-import | insufficient_evidence (0/3) | application_error (3/3) | application_error (3/3) | application_error (3/3) |
+| t-healthy-server | insufficient_evidence (3/3) | other (0/3) | node_offline (0/3) | memory_leak (0/3) |
 | t-cpu-workstation-minor | insufficient_evidence (0/3) | cpu_bottleneck (3/3) | cpu_bottleneck (3/3) | insufficient_evidence (0/3) |
-| t-false-alarm-warmer-gpu | insufficient_evidence (3/3) | insufficient_evidence (3/3) | other (0/3) | other (3/3) |
+| t-false-alarm-warmer-gpu | insufficient_evidence (3/3) | insufficient_evidence (3/3) | other (0/3) | insufficient_evidence (3/3) |
 
-## Lessons the LLM wrote (60)
+## Lessons the LLM wrote (31)
 
 - lesson-01
 - lesson-02
@@ -115,32 +115,3 @@ Seconds/run is indicative.
 - lesson-29
 - lesson-30
 - lesson-31
-- lesson-32
-- lesson-33
-- lesson-34
-- lesson-35
-- lesson-36
-- lesson-37
-- lesson-38
-- lesson-39
-- lesson-40
-- lesson-41
-- lesson-42
-- lesson-43
-- lesson-44
-- lesson-45
-- lesson-46
-- lesson-47
-- lesson-48
-- lesson-49
-- lesson-50
-- lesson-51
-- lesson-52
-- lesson-53
-- lesson-54
-- lesson-55
-- lesson-56
-- lesson-57
-- lesson-58
-- lesson-59
-- lesson-60

@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without Throttle Reasons is Healthy
 
-Symptoms: Node stopped reporting
+Symptoms: High GPU temperature; High GPU utilization; High GPU memory usage
 
-I concluded: node_offline
+I concluded: thermal_throttling: thermal_throttling
 
-It actually was: node_offline
+It actually was: unknown: Someone hears loud fans; the workstation's GPU runs warm under full load but below any throttle point.
 
-What tells them apart: The node cloud-a100 stopped reporting at 2026-12-19T11:47:00Z.; The latest telemetry for the node shows no signs of hardware or software failure, with GPU memory usage under 80% and no throttle reasons reported.
+What tells them apart: GPU Temperature: 78.6°C to 79.8°C; GPU Utilization: 98.6% to 99.2%; GPU Memory Usage: 24.5 GB of 32.0 GB total; No throttle reasons reported
 
-Applies when: The node stops reporting, and the GPU memory usage stays under 80% of total for 15 minutes.; No throttle reason is reported.
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported
 
-Does not apply when: The node stops reporting due to a hardware error or a software crash.; The GPU memory usage exceeds 80% of the total and continues to grow over time.
+Does not apply when: Throttle reasons are reported; GPU memory usage exceeds 80% of total for prolonged periods
 
-Next time: If a node stops reporting and the GPU memory usage remains under 80% of the total with no throttle reasons reported, it is likely a connectivity or status issue rather than a hardware or software failure.
+Next time: A warm GPU without throttle reasons is healthy, especially if the VRAM usage stays under 80% of the total for a prolonged period.

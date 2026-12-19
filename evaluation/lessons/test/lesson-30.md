@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: High GPU temperature; High GPU utilization; High GPU memory usage
+Symptoms: GPU usage fell to zero
 
-I concluded: unknown
+I concluded: other: The job may have completed or exited normally, leading to zero GPU usage.
 
-It actually was: unknown
+It actually was: unknown: The workstation's GPU dropped to idle because its job finished; nothing failed.
 
-What tells them apart: GPU utilization stays above 98% for 15 minutes; GPU memory usage remains at 59.1% of total (24.5 GB out of 32 GB); No throttle reasons are reported
+What tells them apart: GPU utilization stayed below 3% over the last 15 minutes; Memory usage remained stable at 0.8 GB (which is 2.5% of the total memory); GPU temperature stayed within the normal range (40.2–41.8°C); No thermal or power throttling reasons were reported; Power usage was within the normal range (51.8–63.1 W)
 
-Applies when: GPU utilization stays above 98% for 15 minutes; GPU memory usage remains stable and under 80% of total; No throttle reasons are reported
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU utilization stays below 5% for 15 minutes
 
-Does not apply when: If the GPU memory usage was increasing over time while the workload remained the same; If the GPU was throttling due to thermal or power reasons
+Does not apply when: GPU utilization drops to zero without job completion; Memory usage grows over time; Throttling reasons are reported
 
-Next time: If the GPU is under heavy load, memory usage is stable and under 80% of total, and no throttle reasons are reported, it is likely operating within its limits and not experiencing thermal or power throttling.
+Next time: If the GPU remains warm, with stable memory usage and no throttling reasons reported, it is a sign of a healthy GPU and no active workload. The job may have completed or exited normally, leading to zero GPU usage.

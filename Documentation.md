@@ -307,31 +307,35 @@ Accuracy by severity, from everyday nuisances and false alarms (`info`) to outag
 - **The agent (D)** is the weakest, at 62% on both sets. It finds the right place every time, but often calls the
   evidence insufficient. It proposed nothing unsafe. Whether a larger model does better is not measured.
 
-**Can the LLM help itself?** In a separate run on main at 642599f (with pull request 52), it wrote notes about its own
-mistakes on the 16 dev scenarios and half of the test set. The other 8 test scenarios were scored without and with those
-notes, 3 repeats each:
+**Can the LLM help itself?** Not reliably, with this model. It writes notes about its own mistakes on the 16 dev scenarios
+and half of the test set, and the other 8 test scenarios are scored without and with those notes, 3 repeats each. This was
+run once on main at 642599f (pull request 52) and twice at 96bfecf (pull request 53, which checks the notes):
 
-| Config | Without notes | With notes |
-|---|---|---|
-| A_rules (control) | 75% (18/24) | 75% (18/24) |
-| B_llm (sees no notes) | 88% (21/24) | 88% (21/24) |
-| C_llm_rag | 75% (18/24) | 75% (18/24) |
-| D_agent | 50% (12/24) | 75% (18/24) |
+| Config | Without notes, every run | With notes, PR 52 | With notes, PR 53, run 1 | With notes, PR 53, run 2 |
+|---|---|---|---|---|
+| A_rules (control) | 75% (18/24) | 75% (18/24) | 75% (18/24) | 75% (18/24) |
+| B_llm (sees no notes) | 88% (21/24) | 88% (21/24) | 88% (21/24) | 88% (21/24) |
+| C_llm_rag | 75% (18/24) | 75% (18/24) | 75% (18/24) | 75% (18/24) |
+| D_agent | 50% (12/24) | 75% (18/24) | 38% (9/24) | 50% (12/24) |
 
-With notes, D solved two more scenarios, a CPU bottleneck and an offline node, and lost none. C stopped raising a false
-alarm on a healthy server, but became unsure about a job that failed on a missing package. An earlier run, with 5 vaguer
-notes, changed neither score. Two scenarios is within the run-to-run variation of D described below, so this is
-encouraging rather than proven.
+D's score without notes was the same in every run, so the notes do change its answers, for better and for worse. With the
+checked notes it solved an overheating cloud GPU in both runs, but reported a memory leak on a healthy server in both, and
+no longer solved the CPU bottleneck and the offline node that the earlier notes had helped with.
 
-The notes now hold checkable conditions with numbers, but many are flawed. Of 60 notes, 33 give the truth as what the
-model had concluded, so the mistake itself is lost, and 18 name a machine although the prompt forbids it. None
-describes a scored scenario. They are in `evaluation/lessons/test/`, apart from the factual documents, and the full tables
-are in [evaluation/results/learning.md](evaluation/results/learning.md).
+The backend now records what was concluded and what was true, and refuses notes that name a machine or guess at something
+hidden. It refused 25 of 60 notes in run 1 and 29 of 60 in run 2, including every note about an offline node, and a refused
+note is not retried. Of the notes it kept, about two thirds (23 of 35, then 21 of 31) copy the example title of the prompt,
+"Warm GPU without throttle reasons is healthy", even for an idle GPU.
 
-**How far to trust the scores.** The two repeats of a scenario always agree within a run, but D changed its verdict on 3 of
-the 16 test scenarios between two runs of the same code; A, B and C changed none. One scenario is worth about 6 points (12
-in the notes experiment, however many repeats), so small differences for D mean little. Another program shared the GPU, so the times are
-indicative. The per-scenario matrix is in [evaluation/results/results.md](evaluation/results/results.md).
+The notes are LLM-made and kept apart from the factual documents, in `evaluation/lessons/test-run-1/` and
+`evaluation/lessons/test/` (run 2). The full tables are in
+[learning-run-1.md](evaluation/results/learning-run-1.md) and [learning.md](evaluation/results/learning.md) (run 2).
+
+**How far to trust the scores.** The two repeats of a scenario always agree within a run, so repeats don't show the
+variation. D changed its verdict on 3 of the 16 test scenarios between a full run and a learning run of the same code; A, B
+and C changed none. One scenario is worth about 6 points (12 in the notes experiment), so small differences for D mean
+little. Another program shared the GPU, so the times are indicative. The per-scenario matrix is in
+[evaluation/results/results.md](evaluation/results/results.md).
 
 ## Known limits
 

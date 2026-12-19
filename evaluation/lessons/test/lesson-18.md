@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: node is idle; no processes or jobs assigned
+Symptoms: GPU utilization is 0%; Minimal GPU memory usage
 
-I concluded: insufficient_evidence
+I concluded: other: The GPUs are not being utilized due to a lack of work or scheduling issues.
 
-It actually was: The node is not idle. The GPU is consistently utilizing over 90% of its capacity, VRAM usage is stable and under 80% of total VRAM, and there are no throttle reasons reported. This indicates the node is actively working, and the lack of visible processes or jobs may be due to internal or hidden workloads, or a misconfiguration in how processes are reported.
+It actually was: unknown: Someone sees zero GPU use on the two-GPU server, but no job is queued for it and both GPUs idle normally.
 
-What tells them apart: GPU utilization stays above 90% for 15 minutes; VRAM used stays at 56320.0 MB (70% of total 81920.0 MB) for 15 minutes; No throttle reason is reported; CPU usage stays around 10% for 15 minutes
+What tells them apart: GPU temperatures are within normal ranges (36.2°C to 38.8°C); No throttle reasons are reported
 
-Applies when: GPU utilization is consistently high (above 90%) for a significant period; VRAM usage is stable and under 80% of total VRAM; No throttle reasons are reported; CPU usage is low and stable
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported
 
-Does not apply when: If the GPU utilization is low or fluctuating; If VRAM usage is increasing over time; If throttle reasons are reported; If CPU usage is high and fluctuating
+Does not apply when: GPU utilization is 0% but there are active jobs assigned to the GPU
 
-Next time: If the GPU is consistently utilizing over 90% of its capacity, VRAM usage is stable and under 80% of total VRAM, and there are no throttle reasons reported, the node is likely actively working and not idle.
+Next time: If the GPU is warm but not throttled and memory usage is low, it is likely idle and not under load.

@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Memory Leak on GPU 0 of a Two-GPU Server
 
-Symptoms: Both GPUs on lab-server show 0% usage. Is the server broken?
+Symptoms: memory_used_mb is approaching memory_total_mb; no active jobs found
 
-I concluded: The lab-server is not broken. The GPUs are idle and not being utilized for any active workloads. The low GPU utilization and memory usage, combined with stable CPU and RAM usage, indicate that no jobs are currently running on the node. There is no evidence of hardware errors, throttling, or memory leaks. The observed metrics align with the scenario where the node is simply not in use.
+I concluded: cuda_oom: cuda_oom
 
-It actually was: unknown
+It actually was: memory_leak: VRAM on GPU 0 of the two-GPU server has grown for a quarter of an hour and is about to run out.
 
-What tells them apart: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; CPU and RAM usage are stable
+What tells them apart: memory_used_mb has been increasing over time, reaching 23552.0 MB; memory_total_mb is 24576.0 MB
 
-Applies when: GPU memory usage remains under 80% of total for 15 minutes; No signs of throttling, overheating, or hardware errors; CPU and RAM usage are stable and low
+Applies when: memory_used_mb is increasing over time; no active jobs found
 
-Does not apply when: GPU memory usage exceeds 80% of total for a prolonged period; Signs of throttling, overheating, or hardware errors; CPU or RAM usage is high or fluctuating
+Does not apply when: VRAM used is stable or decreasing; throttling is reported; active jobs are running
 
-Next time: If GPU memory usage remains under 80% of total for 15 minutes, and there are no signs of throttling, overheating, or hardware errors, and CPU and RAM usage are stable and low, it is likely that no active workloads are running on the node.
+Next time: If VRAM usage is increasing over time and no active jobs are running, it is likely a memory leak on the GPU.

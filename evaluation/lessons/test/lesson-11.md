@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: CPU Bottleneck Due to High CPU Utilization
 
-Symptoms: GPU temperature at 78.9°C (mean), which is high but not yet reaching the 85°C threshold for thermal throttling in the knowledge document.
+Symptoms: Training is much slower than expected
 
-I concluded: insufficient_evidence
+I concluded: unknown: unknown
 
-It actually was: unknown
+It actually was: cpu_bottleneck: The data loader saturates the workstation's CPU and the GPU waits for batches.
 
-What tells them apart: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported
+What tells them apart: CPU utilization is at 98.71% (high); GPU utilization is at 21.65% (low); No throttle reasons are reported; Memory utilization is at 12.93% (low); Temperature is at 51.62°C (moderate)
 
-Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU temperature stays below 85°C
+Applies when: CPU utilization stays above 95% for 15 minutes; GPU utilization stays below 30%; No throttle reasons are reported; Memory utilization stays below 20% of total; Temperature stays below 60°C
 
-Does not apply when: If the GPU temperature had reached or exceeded 85°C and the GPU was throttling; If the VRAM usage had been consistently above 80% of total memory for 15 minutes; If the GPU had reported a throttle reason such as thermal or power throttling
+Does not apply when: GPU utilization is above 30%; Throttle reasons are reported; Memory utilization is above 20% of total; Temperature is above 60°C; CPU utilization is below 95%
 
-Next time: If the GPU temperature remains below 85°C, VRAM usage is under 80% of total, and no throttle reasons are reported, then the GPU is not experiencing thermal or power throttling.
+Next time: If the GPU is underutilized, not throttling, and the CPU is heavily utilized, it is likely a CPU bottleneck, not a GPU issue. Check the data loader or input pipeline for saturation.

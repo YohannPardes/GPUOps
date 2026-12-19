@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: The job feels slow on the workstation.
+Symptoms: GPU utilization is 0%; Minimal GPU memory usage
 
-I concluded: insufficient_evidence
+I concluded: other: The GPUs are not being utilized due to a lack of work or scheduling issues.
 
-It actually was: unknown
+It actually was: unknown: Someone sees zero GPU use on the two-GPU server, but no job is queued for it and both GPUs idle normally.
 
-What tells them apart: The GPU memory usage remains below 80% of total VRAM for 15 minutes; No throttle reason is reported; GPU utilization is high but not extremely high; CPU utilization is low and not saturated
+What tells them apart: GPU temperatures are within normal ranges (36.2°C to 38.8°C); No throttle reasons are reported
 
-Applies when: The GPU memory usage remains below 80% of total VRAM for at least 15 minutes; No signs of thermal or power throttling are reported; CPU utilization is low and not saturated
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported
 
-Does not apply when: If the GPU memory usage exceeds 80% of the total VRAM for a prolonged period; If the GPU shows signs of thermal or power throttling; If the CPU utilization is high and saturated
+Does not apply when: Jobs are queued but not assigned to the GPUs
 
-Next time: If the GPU memory usage remains below 80% of the total VRAM, and there are no signs of throttling or CPU saturation, the issue is likely unrelated to resource constraints and may be due to other factors such as application-specific performance issues or configuration problems.
+Next time: If the GPUs are warm but not throttled and memory usage is low, it is likely that no work is being assigned to them.

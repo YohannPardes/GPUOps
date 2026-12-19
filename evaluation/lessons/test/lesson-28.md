@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: Memory usage on GPU 0 is increasing and nearing the total memory capacity (24.0 GB).
+Symptoms: GPU utilization is 0%; Minimal GPU memory usage
 
-I concluded: memory_leak
+I concluded: other: The GPUs are not being utilized due to a lack of work or scheduling issues.
 
-It actually was: memory_leak
+It actually was: unknown: Someone sees zero GPU use on the two-GPU server, but no job is queued for it and both GPUs idle normally.
 
-What tells them apart: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported
+What tells them apart: GPU temperatures are within normal ranges (36.2°C to 38.8°C); No throttle reasons are reported
 
-Applies when: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported
 
-Does not apply when: Memory usage is growing rapidly and exceeds 80% of total; Throttle reasons are reported
+Does not apply when: Jobs are queued but not assigned to the GPUs
 
-Next time: If VRAM usage stays under 80% of the total memory for 15 minutes and no throttle reasons are reported, it is unlikely that the job is requesting more memory than is available. This suggests that the issue is more likely a memory leak or a different cause.
+Next time: If the GPUs are warm but not throttled and memory usage is low, it is likely that no work is being assigned to them.

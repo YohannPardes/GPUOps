@@ -94,7 +94,7 @@ the accuracy by severity. Rules catch every fault a threshold or a log pattern c
 miss VRAM leaks and jobs that failed on their own bugs. One LLM call and retrieval find most of those too, but invent
 problems on healthy fleets. The agent is the weakest with this small model. No hosted model has been evaluated yet.
 
-`results/learning.md` holds the learning experiment with the same model, learning from the dev set and half of the test set.
-The lessons, kept in `lessons/test/`, took the agent from 50% to 75% on the 8 scored scenarios, two scenarios more, and left
-retrieval at 75%. The agent's verdicts also change between runs of the same code (3 of the 16 test scenarios), so repeat the
-whole run before relying on that gain.
+`results/learning-run-1.md` and `results/learning.md` hold two runs of the learning experiment with the same model and code,
+learning from the dev set and half of the test set. Their lessons are in `lessons/test-run-1/` and `lessons/test/`. Lessons
+did not help reliably: retrieval stayed at 75%, and the agent went from 50% without lessons to 38% and 50% with them. An
+earlier run, with lessons that were not checked yet, had reached 75%.

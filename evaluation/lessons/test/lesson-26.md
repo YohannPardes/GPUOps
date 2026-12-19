@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: The job feels slow on the workstation.
+Symptoms: High GPU temperature; High GPU utilization; High GPU memory usage
 
-I concluded: insufficient_evidence
+I concluded: thermal_throttling: thermal_throttling
 
-It actually was: unknown
+It actually was: unknown: Someone hears loud fans; the workstation's GPU runs warm under full load but below any throttle point.
 
-What tells them apart: The GPU memory usage is stable at 50.7% of total VRAM (16384 MB out of 32768 MB) over the last 15 minutes.; The GPU utilization is high at 85% but not extremely high.; The GPU temperature is below the thermal throttling threshold (67.6°C).; The GPU power usage is near maximum but no power throttling is reported.; The CPU utilization is low at 10% and not saturated.
+What tells them apart: GPU temperature: 78.6°C to 79.8°C; GPU utilization: 98.6% to 99.2%; GPU memory usage: 24.5 GB of 32.0 GB total; No throttle reasons reported
 
-Applies when: The GPU memory usage remains below 80% of total for 15 minutes.; No thermal or power throttling is reported.; CPU utilization is below 20% and not saturated.
+Applies when: GPU temperature stays above 78°C for 15 minutes; GPU utilization stays above 98% for 15 minutes; No throttle reasons are reported
 
-Does not apply when: If the GPU memory usage exceeds 80% of the total and remains high for an extended period.; If the GPU shows signs of thermal or power throttling.; If the CPU utilization is consistently above 80% and the job is still slow.
+Does not apply when: Throttle reasons are reported; GPU temperature stays below 78°C for 15 minutes; GPU utilization stays below 98% for 15 minutes
 
-Next time: If the GPU memory usage is below 80% of the total, and there is no throttling or CPU saturation, the issue is likely unrelated to the hardware or resource constraints and should be investigated further for application-specific causes.
+Next time: If the GPU is running warm under full load but below any throttle point, it is healthy.

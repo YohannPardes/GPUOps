@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Low GPU Utilization Due to CPU Bottleneck
 
-Symptoms: The workstation's fans are very loud. Is the GPU overheating?
+Symptoms: GPU utilization is low; Node is idle despite cost
 
-I concluded: The loud fans are not due to overheating. The GPU temperature is stable within normal range, memory usage is under 80% of total for 15 minutes, and no throttling is reported. The fans may be running at full speed due to other factors, such as environmental conditions or normal operation.
+I concluded: other: underutilization
 
-It actually was: The GPU is not overheating, and the loud fans may be due to other factors.
+It actually was: cpu_bottleneck: The rented A100 is starved by too few CPU workers.
 
-What tells them apart: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU temperature stays stable
+What tells them apart: GPU utilization remains around 18% over 15 minutes with no spikes; Memory usage is stable at 30.0 GB (30.0% of 80.0 GB total); CPU utilization is consistently above 96% over 15 minutes; No throttle reasons are reported; Node is online and power and temperature are within normal ranges
 
-Applies when: The GPU memory usage remains under 80% of total for at least 15 minutes; No throttle reasons are reported; The GPU temperature remains stable and within normal operating range
+Applies when: GPU utilization stays under 20% for 15 minutes; CPU utilization stays above 95% for 15 minutes; No throttle reasons are reported; Memory usage remains stable and under 40% of total
 
-Does not apply when: If the GPU memory usage exceeds 80% of total for a prolonged period; If the GPU temperature exceeds the safe operating range or shows signs of throttling
+Does not apply when: GPU utilization is low but due to no workloads; CPU utilization is high but due to background processes; Memory usage is high but due to a memory leak
 
-Next time: If the GPU memory usage remains under 80% of total for 15 minutes, and no throttle reasons are reported, and the temperature is stable within normal range, then the GPU is not overheating, and the loud fans may be due to other factors.
+Next time: If GPU utilization is consistently low while CPU utilization is high and no throttle reasons are reported, it indicates a CPU bottleneck causing GPU underutilization.

@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: GPU idle due to job completion
 
-Symptoms: High GPU temperature; High GPU utilization; High GPU memory usage
+Symptoms: GPU utilization low (under 40%); VRAM use is normal
 
-I concluded: unknown
+I concluded: cpu_bottleneck: The CPU is not saturated enough to cause a bottleneck, but the low GPU utilization suggests the input pipeline may not be feeding data efficiently to the GPU.
 
-It actually was: unknown
+It actually was: unknown: The workstation's GPU dropped to idle because its job finished; nothing failed.
 
-What tells them apart: GPU utilization stays above 98% for 15 minutes; GPU memory usage remains at 59.1% of total for 15 minutes; No throttle reasons are reported
+What tells them apart: GPU utilization stayed consistently low (mean 2.1%) over the last 15 minutes; VRAM used remained stable at 0.8 GB; GPU temperature was consistently around 40.6°C; No throttle reasons were reported; Power usage was stable and within normal operating limits; CPU utilization was moderate (mean 10.0%)
 
-Applies when: GPU utilization stays above 98% for 15 minutes; GPU memory usage remains stable at 59.1% of total for 15 minutes; No throttle reasons are reported
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU utilization stays under 40% for 15 minutes; Temperature stays under 50°C for 15 minutes
 
-Does not apply when: If the GPU memory usage was increasing over time while the workload remained the same; If the GPU was throttling due to thermal or power reasons
+Does not apply when: GPU utilization spikes above 40% for 15 minutes; VRAM used exceeds 80% of total for 15 minutes; Throttle reasons are reported; GPU temperature exceeds 50°C for 15 minutes
 
-Next time: If the GPU is under heavy load, memory usage is stable, and no throttle reasons are reported, the issue is likely due to the GPU running warm under full load but not reaching any throttle point.
+Next time: If the GPU is warm but not throttling, and the VRAM usage is stable and under 80% of the total, it is likely that the GPU is idle or running a low-intensity workload, and no further action is needed. However, if the job has completed, the GPU may simply be idle and no action is required.

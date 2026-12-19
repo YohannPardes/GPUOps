@@ -1,15 +1,15 @@
-Lesson: Lesson for Future Self
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: memory_used_mb is approaching memory_total_mb; no active jobs found
+Symptoms: GPU usage fell to zero
 
-I concluded: memory_leak
+I concluded: other: The job may have completed or exited normally, leading to zero GPU usage.
 
-It actually was: memory_leak
+It actually was: unknown: The workstation's GPU dropped to idle because its job finished; nothing failed.
 
-What tells them apart: VRAM used has been increasing over time, reaching 23552.0 MB, which is close to the total VRAM of 24576.0 MB; no active jobs were found on the node; CPU and RAM usage are stable, with no indication of CPU bottleneck or memory leak; no throttle reason is reported
+What tells them apart: GPU utilization stayed around 1.6% to 2.3% over the last 15 minutes; Memory used remained stable at 0.8 GB (819.2 MB), which is well under the total memory available (32,768 MB); GPU temperature stayed within the normal range (40.2–41.8°C), and there were no thermal throttling reasons reported; Power usage was within the normal range (55.2–60.3 W), and there were no power throttling reasons reported
 
-Applies when: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported; CPU and RAM usage are stable; no active jobs are running
+Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU utilization is low but stable
 
-Does not apply when: if the VRAM usage was due to a known job or background process; if the VRAM usage was due to a temporary spike; if the VRAM usage was due to a known bug or configuration error
+Does not apply when: GPU utilization drops to zero without explanation; Memory usage grows over time; Throttling reasons are reported
 
-Next time: If VRAM usage is increasing over time and no active jobs are running, it is likely a memory leak on the GPU.
+Next time: If the GPU is warm, memory usage is stable, and there are no throttle reasons reported, it is likely that the GPU is idle but healthy.

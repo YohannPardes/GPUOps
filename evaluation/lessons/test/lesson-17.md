@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Warm GPU without throttle reasons is healthy
 
-Symptoms: The node 'cloud-a100' has been running for hours without progress, as indicated by the operator report.
+Symptoms: GPU temperature at 78.9°C (mean), which is high but not yet reaching the 85°C threshold for thermal throttling.
 
-I concluded: The job is likely experiencing an application error or logical bug, as the GPU is working hard, memory usage is stable and under 80% of total, there is no throttling, and CPU usage is stable and under 12%. These metrics do not indicate memory leaks, thermal throttling, power throttling, or CPU bottlenecks. The issue is likely due to a bug in the job's own code or configuration.
+I concluded: thermal_throttling: thermal_throttling
 
-It actually was: unknown
+It actually was: unknown: Someone hears loud fans; the workstation's GPU runs warm under full load but below any throttle point.
 
-What tells them apart: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported; CPU usage is stable and under 12%
+What tells them apart: GPU temperature stayed below 85°C for 15 minutes; no throttle reasons were reported; VRAM used stayed under 80% of total for 15 minutes; GPU utilization remained high at 98.6-99.3%
 
-Applies when: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported; CPU usage is stable and under 12%
+Applies when: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported; GPU utilization remains high (98-100%) without any signs of throttling
 
-Does not apply when: If the job is known to have memory leaks or is expected to use more memory over time; If the job is known to be CPU-bound and the CPU usage is expected to be high; If the job is known to have bugs or logical errors that cause it to hang or not make progress
+Does not apply when: GPU temperature reaches or exceeds 85°C and throttle reasons are reported; VRAM usage keeps growing over time while the work stays the same; GPU utilization drops significantly, indicating a potential CPU bottleneck or workload issue
 
-Next time: If the GPU is working hard, memory usage is stable and under 80% of total, and there are no signs of throttling or CPU saturation, the issue is likely due to an application error or a logical bug in the job itself.
+Next time: A GPU running warm under full load without any signs of throttling or memory issues is healthy and performing as expected.

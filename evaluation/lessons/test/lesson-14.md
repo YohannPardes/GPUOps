@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Memory Usage on GPU 0 is Increasing and Approaching Total Capacity
 
-Symptoms: GPU utilization low (under 40%); Node's CPU is saturated (over 90%); Training or inference is much slower than expected
+Symptoms: Memory usage on GPU 0 is increasing and nearing the total memory capacity (24.0 GB).
 
-I concluded: unknown
+I concluded: cuda_oom: cuda_oom
 
-It actually was: no job is queued for the node and both GPUs are idle normally
+It actually was: memory_leak: VRAM on GPU 0 of the two-GPU server has grown for a quarter of an hour and is about to run out.
 
-What tells them apart: GPU utilization stays under 40% for 15 minutes; No throttling reason is reported; VRAM used stays under 1.5% of total
+What tells them apart: Memory used (MB): Increased from 8,704 MB to 23,552 MB over 30 minutes.; Memory total (MB): 24,000 MB.; Memory used percentage: Approaching 100% of total memory.; GPU utilization: High and consistent (mean 65.1%).; Throttling: No throttling reported.
 
-Applies when: GPU utilization stays under 40% for 15 minutes; No throttling reason is reported; VRAM used stays under 1.5% of total; CPU usage is under 10%
+Applies when: VRAM used stays under 80% of total for 15 minutes: Not applicable, as VRAM usage exceeded 80% for a significant portion of the time.; No throttle reason is reported: True, as no throttling was reported.
 
-Does not apply when: If the GPU utilization spikes above 40% and remains high; If the CPU usage is over 90%; If VRAM used grows over time; If throttling reasons are reported
+Does not apply when: Memory usage is stable or decreasing: Not applicable, as memory usage was increasing.; Throttling is reported: Not applicable, as no throttling was reported.; Memory usage is below 80% of total for 15 minutes: Not applicable, as memory usage exceeded 80% for a significant portion of the time.
 
-Next time: If GPU utilization remains consistently low (under 40%) for 15 minutes, and no throttling is reported, and VRAM usage is low, it is likely that the GPU is idle and not being used by any job. Check if any job is running or queued for the node.
+Next time: If VRAM usage on a GPU is increasing and nearing the total memory capacity, it indicates a memory leak or an application that is not releasing memory properly.

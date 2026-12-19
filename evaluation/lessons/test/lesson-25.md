@@ -1,15 +1,15 @@
-Lesson: Conclusion
+Lesson: Memory Leak on GPU 0
 
-Symptoms: High GPU utilization; Moderate GPU memory usage; High GPU power consumption
+Symptoms: VRAM on GPU 0 of the two-GPU server has grown for a quarter of an hour and is about to run out.
 
-I concluded: insufficient_evidence
+I concluded: cuda_oom: cuda_oom
 
-It actually was: unknown
+It actually was: memory_leak: VRAM on GPU 0 of the two-GPU server has grown for a quarter of an hour and is about to run out.
 
-What tells them apart: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU utilization is high but stable; CPU usage is stable and low; Power consumption is high but not exceeding the GPU's limits
+What tells them apart: memory_used_mb increased from 8704.0 MB to 23552.0 MB over 30 minutes; memory_used_max_mb increased from 9130.67 MB to 23552.0 MB over 30 minutes; memory_total_gb is 24.0 GB
 
-Applies when: VRAM used stays under 80% of total for 15 minutes; No throttle reason is reported; GPU utilization is high but stable; CPU usage is stable and low; Power consumption is high but not exceeding the GPU's limits
+Applies when: VRAM used stays under 80% of total for 15 minutes; no throttle reason is reported
 
-Does not apply when: If the VRAM usage was consistently above 80% for a long period; If the GPU was throttling due to thermal or power limits; If the CPU utilization was consistently high and saturating the CPU; If the power consumption exceeded the GPU's power limit
+Does not apply when: GPU utilization drops significantly while VRAM usage continues to rise; memory_used_mb increases beyond 90% of memory_total_gb within 10 minutes
 
-Next time: If the GPU memory usage is consistently under 80% of the total memory, and there is no throttling, then the issue is not related to memory or thermal/power limits
+Next time: If VRAM usage on a GPU increases steadily over time without any throttle reasons reported, it indicates a memory leak rather than a CUDA out of memory error.
