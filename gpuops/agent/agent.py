@@ -55,7 +55,7 @@ class Agent:
         AgentUnavailable if the LLM provider fails."""
         incident_id = _new_incident_id()
         severity: Severity = about.severity if isinstance(about, Anomaly) else "critical"  # a failed job lost its run
-        trace = Trace()
+        trace = Trace(tools_called={prompts.TRIGGER})  # the backend gave the trigger: it can be cited
         finding = None
         if not self._ledger.exhausted():
             kind = "anomaly" if isinstance(about, Anomaly) else "failed job"

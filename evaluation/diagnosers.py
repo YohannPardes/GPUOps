@@ -20,6 +20,7 @@ from evaluation.case import EVERY_S, Case
 from gpuops.agent.agent import Agent
 from gpuops.agent.grounding import ground
 from gpuops.agent.loop import Trace, ask_structured
+from gpuops.agent.prompts import CATEGORIES
 from gpuops.domain.agent import AgentLimits
 from gpuops.domain.incidents import Evidence, Finding, IncidentCategory, IncidentReport
 from gpuops.domain.jobs import Job
@@ -38,7 +39,7 @@ PROMPT = (
     "You diagnose GPU fleet incidents from the facts given. Set node_id and gpu_index to where the problem is. "
     f"Cite evidence only from these sources: '{TELEMETRY}' (the telemetry summary), '{JOB_LOG}' (the failed job's "
     "log) or the id of a knowledge document given to you. If the facts don't establish a cause, set "
-    "insufficient_evidence."
+    "insufficient_evidence. " + CATEGORIES
 )
 
 

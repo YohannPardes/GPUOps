@@ -12,6 +12,7 @@ from evaluation.diagnosers import AgentDiagnoser, Diagnoser, PromptDiagnoser, Ru
 from evaluation.scenario import Scenario
 from evaluation.scoring import normalize
 from gpuops.domain.agent import AgentLimits, Budget
+from gpuops.domain.incidents import CATEGORY_MEANINGS
 from tests.fakes import FakeLlm
 from tests.modules.evaluation_world import FLEET, SCENARIOS, case_maker
 
@@ -161,3 +162,18 @@ def test_the_agents_proposals_are_recorded_on_the_case(make_case: Callable[[str]
     report = agent.diagnose(case)
     assert [p.kind for p in case.proposals] == ["send_notification"]
     assert report.action_ids == [p.id for p in case.proposals]
+
+
+@pytest.mark.parametrize("config", ["B_llm", "C_llm_rag", "D_agent"])
+def test_every_llm_configuration_is_told_each_category_and_its_meaning(
+    config: str, make_case: Callable[[str], Case]
+) -> None:
+    llm = FakeLlm(answers=[finding(SCENARIOS["oom-workstation"])])
+    diagnoser: Diagnoser = (
+        AgentDiagnoser(llm, LIMITS) if config == "D_agent" else PromptDiagnoser(llm, use_knowledge=config != "B_llm")
+    )
+    diagnoser.diagnose(make_case("oom-workstation"))
+    told = " ".join(str(m.content) for m in llm.last_prompt)
+    for category, meaning in CATEGORY_MEANINGS.items():
+        assert category in told
+        assert meaning in told

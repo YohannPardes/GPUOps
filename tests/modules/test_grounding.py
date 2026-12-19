@@ -76,11 +76,17 @@ def test_a_conclusion_left_without_evidence_is_insufficient() -> None:
     assert grounded.confidence == "low"
 
 
-def test_a_run_cut_short_is_insufficient() -> None:
+def test_a_run_cut_short_keeps_a_supported_conclusion_at_low_confidence() -> None:
     grounded = ground(report(), Trace(tools_called={"get_job_logs"}, exhausted=True))
 
-    assert grounded.insufficient_evidence is True
+    assert grounded.insufficient_evidence is False
     assert grounded.confidence == "low"
+
+
+def test_a_run_cut_short_without_evidence_is_insufficient() -> None:
+    grounded = ground(report(), Trace(exhausted=True))
+
+    assert grounded.insufficient_evidence is True
 
 
 def test_the_model_may_say_itself_that_evidence_is_insufficient() -> None:
