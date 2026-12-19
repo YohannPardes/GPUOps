@@ -81,10 +81,11 @@ class PromptDiagnoser(Diagnoser):
     """One structured call on a telemetry summary and the trigger; with `use_knowledge`, the knowledge base's hits
     for the trigger too. Evidence may only cite the summary, the job log or a retrieved document."""
 
-    def __init__(self, llm: LlmProvider, use_knowledge: bool) -> None:
+    def __init__(self, llm: LlmProvider, use_knowledge: bool, timeout_s: float = 180) -> None:
         self.name = "C_llm_rag" if use_knowledge else "B_llm"
         self._llm = llm
         self._use_knowledge = use_knowledge
+        self._timeout_s = timeout_s
 
     def diagnose(self, case: Case) -> IncidentReport:
         telemetry = summarize_telemetry(case)
@@ -94,7 +95,8 @@ class PromptDiagnoser(Diagnoser):
             hits = case.backend.knowledge.search(_query(case, telemetry))
             trace.docs_retrieved.update(h.chunk.metadata.doc_id for h in hits)
             facts += [f"Knowledge document {h.chunk.metadata.doc_id}:\n{h.chunk.text}" for h in hits]
-        finding = ask_structured(self._llm, Finding, [SystemMessage(PROMPT), HumanMessage("\n\n".join(facts))])
+        messages = [SystemMessage(PROMPT), HumanMessage("\n\n".join(facts))]
+        finding = ask_structured(self._llm, Finding, messages, self._timeout_s)
         return ground(_report(case, finding or _nothing(*_about(case), _severity(case))), trace)
 
 
