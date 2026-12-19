@@ -133,7 +133,7 @@ It checks where each piece of evidence came from, not what the evidence says.
   - Yes/no questions go over the wire as `noul`, and the answer is yes when its probability is at least 0.5.
   - A choice's options go over the wire as `criteria`.
   - It is unavailable on an HTTP error, a malformed answer, or answers that don't fit the questions.
-  - The key comes from `JEV_DECISION_MODEL_KEY`, which only the integration test reads today.
+  - The key comes from `JEV_DECISION_MODEL_KEY`: `answerers_from_env` adds the `jev` answerer when it is set.
 - **`LlmDecisionModel(llm)`** asks the chat model for structured output. It is unavailable if the call fails, or if the answers miss a key or don't fit. An Ollama answerer is the same class given an Ollama provider.
 - **`RuleDecisions()`** answers every question with its `default` at confidence 1. It is unavailable if any question has no default.
 - **`FallbackDecisions(models)`** returns the first model's answers that don't raise. It is unavailable if none answers.
@@ -178,7 +178,7 @@ Real models and Jev are opt-in with `uv run pytest -m integration`. That needs t
 
 ## Known limits
 
-- **Decision models aren't wired.** `build_system` accepts `decision_routes` and `Dependencies.answerers`, but nothing turns `DecisionRoutes` into chains yet, and Jev isn't connected.
+- **Decision chains are built but unused.** `build_system` turns `DecisionRoutes` into one `FallbackDecisions` chain per need (`System.decisions`), with `rules` and `llm` always present and `jev` and `ollama` added from the environment, but no step asks the chains yet.
 - **Time budget.** A run can overrun `timeout_s` only by its conclusion, which always gets at least `CONCLUDE_MIN_S` (15 s). A call that times out makes the agent unavailable for that run.
 - **Drafting budget.** Only `limits.drafting.timeout_s` is used: a draft is one call, with that request timeout.
 - **Grounding** checks where evidence came from, not what it says.

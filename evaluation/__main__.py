@@ -1,8 +1,9 @@
 """Runs the evaluation and writes its results: python -m evaluation --configs A B C D --repeats 2
 
-B, C and D use the LLM picked by LLM_PROVIDER (see gpuops.container.llm_from_env). C and D also need embeddings
-for the knowledge base: EMBEDDINGS_URL, EMBEDDINGS_MODEL, EMBEDDINGS_DIMENSION and optionally EMBEDDINGS_API_KEY.
-A needs nothing."""
+B, C and D use every LLM the environment configures, chained as gpuops.container.llm_from_env does: Claude
+(ANTHROPIC_API_KEY), an OpenAI-compatible API (LLM_MODEL, LLM_API_KEY) and Ollama (OLLAMA_URL, OLLAMA_MODEL).
+C and D also need embeddings for the knowledge base: EMBEDDINGS_URL, EMBEDDINGS_MODEL, EMBEDDINGS_DIMENSION and
+optionally EMBEDDINGS_API_KEY. A needs nothing."""
 
 import argparse
 import os
@@ -27,6 +28,7 @@ from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
 from gpuops.knowledge.vector_store import InMemoryVectorStore
+from gpuops.llm.anthropic import DEFAULT_MODEL as ANTHROPIC_MODEL
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 
 ROOT = Path(__file__).parent
@@ -89,7 +91,13 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "scores.jsonl").write_text("".join(s.model_dump_json() + "\n" for s in scores))
-    model = env.get("OLLAMA_MODEL") if env.get("LLM_PROVIDER") == "ollama" else env.get("LLM_MODEL")
+    # The LLMs llm_from_env chains, in its order
+    models = [
+        (env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL) if env.get("ANTHROPIC_API_KEY") else None,
+        env.get("LLM_MODEL") if env.get("LLM_API_KEY") else None,
+        env.get("OLLAMA_MODEL") if env.get("OLLAMA_URL") else None,
+    ]
+    model = ", then ".join(m for m in models if m)
     header = (
         f"# Evaluation results\n\nRun {datetime.now(UTC):%Y-%m-%d %H:%M} UTC, {len(scenarios)} scenarios, "
         f"{args.repeats} repeat(s), LLM: {model or 'none'}.\n\n"

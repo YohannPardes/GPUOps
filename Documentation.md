@@ -1,0 +1,283 @@
+# GPUOps AI: documentation
+
+GPUOps AI is an operations assistant for a small multi-GPU fleet: GPU machines you own (a Windows 11 workstation
+with an RTX 5090, Linux servers over SSH) plus cloud GPUs rented when the local ones are full. The business problem
+is the one a small ML team has every day: jobs fail with out-of-memory errors, GPUs throttle, a node goes quiet,
+the queue is full, and someone has to find out why and decide what to do, often from a phone.
+
+GPUOps watches the fleet, investigates incidents with a LangChain agent grounded in runbooks and past incidents,
+schedules jobs, and asks the administrator on Telegram before anything risky happens. One principle runs through
+every part: **the agent recommends, the deterministic backend validates and executes.** The LLM never places a job,
+rents a GPU or stops a node itself. It files a proposal, and code decides whether that proposal runs on its own or
+waits for a person.
+
+How to install and run it is in the [README](README.md). Each module has a reference page in
+[docs/modules/](docs/modules/), listed under [Components](#components).
+
+## Architecture
+
+A rendered copy is in [docs/architecture.png](docs/architecture.png).
+
+```mermaid
+flowchart LR
+    subgraph gpu["GPU machines (node agents)"]
+        NA["Node agent<br/>python -m gpuops.node_agent.main"]
+        SRC["Telemetry source<br/>NVML | SSH | replay"]
+        EX["Job executor<br/>subprocess + gpuops_job checkpoints"]
+        NA --- SRC
+        NA --- EX
+    end
+
+    subgraph server["Always-on server (Docker Compose)"]
+        subgraph cp["Control plane: python -m gpuops.main (one process)"]
+            API["FastAPI<br/>/api/*"]
+            TICK["Tick, every 5 s<br/>refresh, rules, investigations,<br/>approved actions, placement, cloud plan"]
+            MON["Monitoring<br/>RuleBook + RuleEngine"]
+            SCH["Scheduler<br/>BestFitPlacement, preemption"]
+            ACT["ActionService<br/>approval policy"]
+            AG["Agent (LangChain)<br/>tool loop, grounding, budgets"]
+            DESK["Incident desk"]
+            KB["Knowledge base<br/>chunk, embed, search"]
+            BOT["Telegram bot<br/>long polling"]
+            DB[("SQLite<br/>var/gpuops.db")]
+        end
+        QD[("Qdrant")]
+    end
+
+    subgraph ext["External services"]
+        LLM["LLMs, in fallback order<br/>Claude API, OpenAI-compatible, Ollama"]
+        EMB["Embeddings API<br/>Ollama nomic-embed-text"]
+        TG["Telegram Bot API"]
+        CLOUD["Cloud provider<br/>simulated (RunPod planned)"]
+        NTFY["ntfy (optional)"]
+    end
+
+    ADMIN(("Administrator"))
+
+    NA -- "telemetry, job status<br/>(Bearer token)" --> API
+    API -- "assignments, stop orders" --> NA
+    API --- TICK
+    TICK --> MON --> DESK
+    TICK --> SCH
+    TICK --> ACT
+    DESK --> AG
+    API -- "questions, drafts" --> AG
+    AG -- "read tools" --> KB
+    AG -- "action tools: proposals" --> ACT
+    AG --> LLM
+    KB --> EMB
+    KB --> QD
+    DESK -- "past incidents" --> KB
+    MON & ACT & SCH & DESK --- DB
+    ACT -- "provision / stop" --> CLOUD
+    BOT -- "HTTP client of /api" --> API
+    BOT <--> TG <--> ADMIN
+    MON & DESK & ACT -- "notifications" --> BOT
+    MON -- "critical alerts" --> NTFY
+```
+
+Two kinds of process run:
+
+- **The control plane**, one process and one Docker image (`Dockerfile`, `compose.yaml`), on an always-on server
+  next to Qdrant. It serves the API with uvicorn and runs two background threads: the tick and the Telegram bot's
+  polling loop (`gpuops/main.py`, `gpuops/loops.py`).
+- **A node agent** on each GPU machine, run natively because it needs the GPU driver. Every 2 seconds it samples
+  telemetry, pushes it, reports its jobs and fetches what it should run or stop. It never talks to the LLM.
+
+`gpuops/container.py` is the only place that picks implementations: `build_dependencies` builds the real ones from
+`config.yaml`, `fleet.yaml` and the environment, and `build_system` wires everything into a `System` (the FastAPI
+app and the tick). Tests build the same system with fakes.
+
+### What happens in one tick
+
+Each step is attempted on its own (`gpuops/guard.py`), so one that fails never stops the others:
+
+1. Refresh node status from the last telemetry (a silent node goes offline).
+2. Evaluate the monitoring rules. Rules whose action is `investigate`, and jobs that just failed, go to the incident
+   desk, which runs the agent and files an `IncidentReport`.
+3. Run the actions that are approved, each at most once.
+4. Place queued jobs (run, preempt, queue, reject, or wait for a cloud node).
+5. Propose a cloud rental for each job that only a cloud GPU could hold. A person must approve it.
+6. Prune telemetry older than 7 days.
+
+## Components
+
+| Component | Code | What it does | Reference |
+|---|---|---|---|
+| Telemetry | `gpuops/node_agent/sources/` | `TelemetrySource` ABC: NVML and psutil on Windows or Linux, `nvidia-smi` over SSH, or recorded JSONL replay | [telemetry.md](docs/modules/telemetry.md) |
+| Storage | `gpuops/storage/` | One ABC per record (metrics, nodes, jobs, incidents, rules, actions), all on one SQLite file, so a restart loses nothing | [storage.md](docs/modules/storage.md) |
+| Monitoring | `gpuops/monitoring/`, `gpuops/notify/` | Threshold rules with durations and cooldowns, evaluated with no LLM; built-in rules from `fleet.yaml`, user rules drafted from plain language; notification routing by severity | [monitoring.md](docs/modules/monitoring.md) |
+| Scheduler and node agent | `gpuops/scheduler/`, `gpuops/node_agent/`, `gpuops_job/` | Admission control on free VRAM, best-fit placement across nodes, importance-based preemption at checkpoints, multi-GPU jobs on one node | [scheduler.md](docs/modules/scheduler.md) |
+| Actions and cloud burst | `gpuops/actions/`, `gpuops/fleet/cloud/` | The approval policy, idempotent proposals, and renting cloud GPUs within `fleet.yaml`'s cost and node limits | [actions-cloud.md](docs/modules/actions-cloud.md) |
+| Knowledge base (RAG) | `gpuops/knowledge/` | Converts documents (text, or PDF and DOCX with Docling), chunks them under their headings, embeds them and searches Qdrant | [knowledge.md](docs/modules/knowledge.md) |
+| Agent, LLMs, decisions | `gpuops/agent/`, `gpuops/llm/`, `gpuops/decisions/` | The bounded tool loop, the tools, grounding, the incident desk, LLM providers with fallback, the daily token cap, and small typed decision models | [agent.md](docs/modules/agent.md) |
+| Telegram | `gpuops/telegram/` | The administrator's chat: reports, Approve and Reject buttons, and questions to the agent | [telegram.md](docs/modules/telegram.md) |
+| API | `gpuops/api/` | FastAPI routes on the services `build_system` hands over | below |
+| Evaluation | `evaluation/` | Rules vs LLM vs RAG vs agent on 13 fault-injection scenarios | [evaluation/README.md](evaluation/README.md) |
+
+### The API
+
+The live schema is at `/docs` on the running server.
+
+| Route | What it does |
+|---|---|
+| `GET /api/fleet` | Declared and rented nodes, with their GPUs' latest measurements |
+| `POST /api/jobs`, `GET /api/jobs`, `GET /api/jobs/{id}` | Submit a `JobSpec`, list jobs, read one with its time estimates |
+| `POST /api/jobs/from-text` | The agent drafts a `JobSpec` from plain language; nothing runs until it is sent to `POST /api/jobs` |
+| `GET /api/rules`, `POST /api/rules/from-text`, `DELETE /api/rules/{id}` | Monitoring rules; the agent drafts one from plain language |
+| `GET /api/actions`, `POST /api/actions/{id}/approve`, `.../reject` | Proposals and their approval (Telegram's buttons call these) |
+| `GET /api/incidents`, `GET /api/incidents/{id}` | Filed incident reports |
+| `POST /api/questions` | A free-form question: an `Answer`, plus an `IncidentReport` when the agent finds a real problem |
+| `POST /api/telemetry`, `GET /api/nodes/{id}/assignments`, `POST /api/nodes/{id}/jobs/{job}/status` | The node agents' protocol, behind the collector token |
+
+## The agent and its tools
+
+The agent (`gpuops/agent/agent.py`) has four abilities: `investigate` an anomaly or a failed job, `answer` a
+question, `draft_rule` and `draft_job` from plain language. Every ability goes through one LangChain tool-calling
+loop (`ToolLoop`), which gives the chat model the tools with `bind_tools`, runs the calls the model asks for, then
+asks once for a structured conclusion with `with_structured_output`.
+
+**Read tools** (9), which gather evidence:
+
+| Tool | Reads |
+|---|---|
+| `get_fleet_status` | Every node and GPU with its latest measurements and status |
+| `get_gpu_history` | One GPU's utilization, memory, temperature, power and throttling over a window |
+| `get_system_history` | A node's CPU and RAM over a window |
+| `list_jobs` | Jobs, filtered by status or node, newest first |
+| `get_job_logs` | The tail of a job's output |
+| `get_job_profile` | Past runs of a job name: how many, how many failed, their average duration |
+| `estimate_job_resources` | The scheduler's dry run: where a job would go and why |
+| `search_knowledge` | The RAG search over runbooks and policies, or past incidents with `kind="incident"` (calls the embeddings API and Qdrant) |
+| `get_cloud_offers` | What may be rented now within the fleet's limits, cheapest first (calls the cloud provider) |
+
+**Action tools** (8), one per kind of action. Each only files an `ActionProposal`:
+
+| Tool | Runs |
+|---|---|
+| `schedule_job`, `create_monitoring_rule`, `send_notification` | On their own |
+| `cancel_job`, `move_job`, `change_job_importance`, `provision_node`, `stop_node` | Only after a person approves, on Telegram or through the API |
+
+The kind of action alone decides (`gpuops/actions/policy.py`), never what the model says. So the agent can, for
+example, rent a cloud GPU only through an approved `provision_node`. `send_notification` sends the agent's own
+message to Telegram, which is the agent's direct use of an external API besides the knowledge base and the cloud
+provider.
+
+**Structured output.** The model fills Pydantic models from `gpuops/domain/`: a `Finding` (category, severity,
+symptoms, hypotheses, probable root cause, evidence with its sources, confidence) that the backend turns into an
+`IncidentReport`, an `Answer`, a `RuleDraft` or a `JobSpec`.
+
+**Grounding.** After each run, `ground()` (`gpuops/agent/grounding.py`) checks the conclusion against a `Trace` of
+what really happened: it drops evidence whose source isn't a tool that really ran or a document that was really
+retrieved, keeps only retrieved knowledge sources, and replaces the report's action ids with the proposals really
+filed. A run cut short, or one with no evidence left, becomes `insufficient_evidence` with low confidence. That is
+how the assistant says "I don't know" instead of inventing a cause.
+
+**Budgets.** Each run has a tool-call, time and token budget from `config.yaml` (by incident severity, for
+questions and for drafts). A run stops after 3 calls in a row that add nothing new, and a daily token cap covers
+every LLM call. A run that hits a limit concludes from what it has.
+
+## RAG pipeline
+
+```
+document ─► converter ─► elements (headings, paragraphs, tables, code) ─► chunker ─► embedder ─► Qdrant
+question ─────────────────────────────────────────────────────────────────────────► embedder ─► Qdrant ─► top hits
+```
+
+- **Sources:** the runbooks and policies in `docs/runbooks/` (or any folder), loaded with
+  `python -m gpuops.ingest <dir> --config config.yaml`, and every incident report the desk files, added as `kind="incident"` so later investigations find similar past incidents.
+- **Converters:** plain text by default, or Docling for PDF, DOCX, Markdown and HTML (`knowledge.docling: true`),
+  run in a worker process so a heavy conversion can't stall the control plane.
+- **Chunking:** up to 1,500 characters per chunk, each under its heading path, so a hit carries its section.
+- **Embeddings:** any OpenAI-compatible `/embeddings` API. The default is Ollama's `nomic-embed-text` (768
+  dimensions) on the GPU PC, because Claude has no embeddings API.
+- **Store:** Qdrant with cosine search, top 5 hits. Re-ingesting a document replaces its old chunks, and a failed
+  re-ingest leaves the previous version searchable.
+- **Grounded answers:** the agent may cite only documents it really retrieved, and says it has insufficient
+  evidence when the knowledge base and the telemetry don't support a cause.
+
+## Integrations
+
+| Service | How | Why |
+|---|---|---|
+| **Telegram** | Bot API with long polling (`gpuops/telegram/bot_api.py`); the bot is an HTTP client of the control plane's own API | The administrator gets reports and approval requests on the phone, presses Approve or Reject, and types questions to the agent. End to end: alert or incident, message with buttons, press, `POST /api/actions/{id}/approve`, action runs on the next tick. |
+| **Claude API** (Anthropic) | `AnthropicProvider`, via `langchain-anthropic` | The main LLM |
+| **OpenAI-compatible APIs** | `OpenAICompatProvider`, via `langchain-openai` | Any hosted or self-hosted model, as a second LLM |
+| **Ollama** | `OllamaProvider`, via `langchain-ollama`; also the embeddings server | A local LLM on the RTX 5090, so the assistant still works when the hosted API is down |
+| **Qdrant** | `qdrant-client` | The vector store |
+| **Jev decision model** (TypeSafe) | `JevDecisionModel`, plain HTTP | Fast typed decisions (yes/no, choice, score) as one answerer of the decision chains |
+| **Cloud GPU provider** | `CloudProvider` ABC; `SimulatedProvider` today | Renting GPUs when the local fleet is full, within cost limits |
+| **ntfy** | `NtfyNotifier` | Optional phone push for critical alerts |
+| **NVML / SSH** | `NvmlSource`, `SshSource` | Real GPU telemetry from Windows and Linux machines |
+
+All the LLMs that `.env` configures are used together: `FallbackLlm` tries Claude, then the OpenAI-compatible API,
+then Ollama, on every call.
+
+## Decisions
+
+- **The agent recommends, the backend executes.** LLM output is never trusted to act. Placement, preemption,
+  rule evaluation and approval are deterministic code with their own tests, and the agent only files proposals.
+- **Approval by kind of action.** Anything that costs money, kills work or changes priorities (`provision_node`,
+  `stop_node`, `cancel_job`, `move_job`, `change_job_importance`) waits for a person. Scheduling a local job,
+  creating a rule and sending a message don't.
+- **Rules run without an LLM.** The LLM is used once, to draft a rule from plain language. After that, monitoring is
+  cheap, fast and predictable, and investigations start only for rules marked `investigate` and for failed jobs.
+- **Grounding over prompting.** Rather than asking the model to be honest, the backend checks every piece of
+  evidence against the run's trace.
+- **Hardware in config, not code.** Every GPU model, node and cloud limit lives in `fleet.yaml`, and the code holds
+  no GPU names or numbers. `config.yaml` holds budgets and behaviour, `.env` holds secrets.
+- **Several LLMs at once.** A hosted model gives quality, and Ollama on the local GPU keeps the assistant working
+  without internet or credit. They are chained, not switched.
+- **One control-plane process.** API, tick and bot run in one image on a small always-on server; only the node agents
+  run on GPU machines. Microservices would add deployment work without benefit at this size.
+- **SQLite and Qdrant.** SQLite holds every record on one file with no server to run. Qdrant holds the vectors.
+- **Preemption at checkpoints only.** A job is stopped for a more important one only if it can checkpoint, and it is
+  spared when it is nearly done or has just resumed. Jobs opt in through the dependency-free `gpuops_job` helper.
+- **Simulated cloud for the demo.** The cloud provider is an ABC; the simulated provider exercises the whole burst
+  path (offers, limits, approval, rental, stop) without spending money. A real RunPod adapter is the next one.
+- **SOLID and contract tests.** Every swappable part (LLM, telemetry source, cloud provider, notifier, embedder,
+  vector store, executor, chat transport, stores) is an ABC, and each ABC has one contract suite run against every
+  implementation and its fake. System tests drive the whole control plane through the HTTP API only.
+
+## Challenges
+
+- **Keeping the LLM honest.** A model can cite a tool it never called or a runbook it never read, and a prompt
+  alone can't prevent it. The fix is structural: the `Trace` records what really ran and was retrieved, and
+  `ground()` drops everything else.
+- **Bounding agent runs.** A model can loop on the same tool or hang on a call. Runs have tool, token and time
+  budgets, stall detection, a per-call timeout taken from the time left, and a daily token cap.
+- **Preemption without losing work.** Stopping a job safely needs its cooperation. The node agent and the job talk
+  through files only (a stop file, a state file, a resume folder), which works the same on Windows and Linux, and a
+  job that checkpointed goes back to the queue with its progress.
+- **Telemetry on Windows.** The RTX 5090 workstation runs Windows 11, so telemetry uses NVML and psutil rather than
+  Linux-only tools, and Linux machines are read over SSH.
+- **Idempotent actions.** The tick may propose the same action again, and a Telegram press can be replayed after a
+  restart. Proposals are keyed, approval returns 409 when already decided, and each approved action runs once.
+- **Testing without a GPU, an LLM or the network.** Fakes for every ABC (`tests/fakes.py`), a scripted `FakeLlm`
+  that knows no prompts, a `FakeClock`, and replayed telemetry make the whole suite run in about 30 seconds.
+
+## Evaluation
+
+The evaluation compares four ways of diagnosing the same 13 incidents on synthetic telemetry: rules only (A), one
+LLM call (B), an LLM call with RAG (C), and the full agent (D). How it runs and what it measures is in
+[evaluation/README.md](evaluation/README.md).
+
+**Results.** _Placeholder: to be filled from [evaluation/results/results.md](evaluation/results/results.md) after the
+run with the LLMs (`uv run --env-file .env python -m evaluation --configs A B C D --repeats 2`)._
+
+So far only A has been run: 85% accuracy and 100% localization on the 13 scenarios. Rules catch every fault a
+threshold or a log pattern can see, and miss the two that need reasoning: a VRAM leak that hasn't crossed a
+threshold yet, and a job that failed on its own bug.
+
+## Known limits
+
+- **No real cloud adapter.** Only the simulated provider exists; RunPod is declared in `fleet.yaml` and switched
+  off.
+- **The API trusts its network.** Only the node agents' routes need a token. The other routes are meant for the LAN
+  and the Telegram bot on the same host, not the internet.
+- **Decision chains are built but unused.** `build_system` builds the `decisions` chains (rules, Jev, LLM, Ollama)
+  from `config.yaml`, but no step asks them yet.
+- **No idle stop for cloud nodes.** `cloud.idle_stop_minutes` is in `fleet.yaml`, but a rented node is stopped only
+  through an approved `stop_node`.
+- **Investigations run inside the tick.** A long investigation delays the next cycle; there is no worker pool.
+- Each module's own limits are at the end of its page in [docs/modules/](docs/modules/).

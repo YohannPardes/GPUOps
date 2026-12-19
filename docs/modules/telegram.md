@@ -61,7 +61,7 @@ The bot is an **HTTP client of the control plane**: it calls the public API and 
 
 ```
 uv run pytest tests/modules/test_telegram_transport.py tests/modules/test_telegram_bot.py
-TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... uv run pytest -m integration tests/modules/test_telegram_transport.py
+uv run --env-file .env pytest -m integration tests/modules/test_telegram_transport.py
 ```
 The integration test sends one real message with a button, and skips when the two variables aren't set.
 

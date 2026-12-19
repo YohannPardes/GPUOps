@@ -40,10 +40,12 @@ uv run python -m evaluation --configs A                    # no LLM needed
 uv run python -m evaluation --configs A B C D --repeats 2  # writes evaluation/results/
 ```
 
-B, C and D use the LLM picked by `LLM_PROVIDER` (`hosted` with `LLM_MODEL`, `LLM_API_KEY` and optional
-`LLM_BASE_URL`, or `ollama` with `OLLAMA_URL` and `OLLAMA_MODEL`). C and D also need an embeddings endpoint:
+B, C and D use every LLM the environment configures, chained as the control plane does: Claude
+(`ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL`), an OpenAI-compatible API (`LLM_MODEL`, `LLM_API_KEY`, optional
+`LLM_BASE_URL`) and Ollama (`OLLAMA_URL`, `OLLAMA_MODEL`). C and D also need an embeddings endpoint:
 `EMBEDDINGS_URL`, `EMBEDDINGS_MODEL`, `EMBEDDINGS_DIMENSION` and optional `EMBEDDINGS_API_KEY` (Ollama's
-`http://<host>:11434/v1` with `nomic-embed-text` and 768 works). `--scenarios` runs a subset.
+`http://<host>:11434/v1` with `nomic-embed-text` and 768 works). With `.env` filled in, run it with
+`uv run --env-file .env python -m evaluation ...`. `--scenarios` runs a subset.
 
 The results land in `results/results.md` (the summary table and a per-scenario matrix) and `results/scores.jsonl`
 (one line per run).
