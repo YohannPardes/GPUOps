@@ -45,6 +45,8 @@ LESSON = Lesson(
     concluded="the GPU is too small for the training job",
     actually="an embeddings job held half the VRAM",
     telling_evidence=["the GPU history showed VRAM in use before training started"],
+    applies_when=["VRAM used above 40% of total before the job started"],
+    does_not_apply_when=["the GPU was empty when the job started"],
     rule_of_thumb="before blaming the job's size, look at what else holds VRAM on that GPU",
 )
 CORRECTION = Correction(category="cuda_oom", note="the embeddings job held the memory, not training")
@@ -150,8 +152,9 @@ def test_a_corrected_report_becomes_a_lesson_kept_apart_from_the_facts() -> None
     assert desk.correct("INC-1", CORRECTION) == LESSON
 
     assert asked == [(REPORT, CORRECTION)]
-    [hit] = kb.search("embeddings job VRAM", filters={"kind": "lesson"})
-    assert LESSON.rule_of_thumb in hit.chunk.text
+    hits = kb.search("embeddings job VRAM", k=10, filters={"kind": "lesson"})
+    assert {h.chunk.metadata.doc_id for h in hits} == {"lesson-INC-1"}
+    assert LESSON.rule_of_thumb in " ".join(h.chunk.text for h in hits)
     assert store.get("INC-1") == REPORT  # the report stays as it was filed
 
 

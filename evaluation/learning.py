@@ -34,8 +34,9 @@ def halves(scenarios: list[Scenario]) -> tuple[list[Scenario], list[Scenario]]:
 
 def lesson_writer(llm: LlmProvider, limits: AgentLimits, folder: Path, ledger: TokenLedger | None = None) -> OnWrong:
     """For each wrong report of an LLM configuration, the agent writes a lesson from the report and the scenario's
-    truth (its label and description), saved as one .md file in `folder`. The rules baseline is skipped: its
-    mistakes aren't the LLM's. A lesson the LLM can't write is logged and skipped."""
+    truth (its label and description), after looking at the case's data again with the read tools. Each is saved
+    in `folder` as lesson-NN.md: the model later sees that name, so it names no scenario. The rules baseline is
+    skipped: its mistakes aren't the LLM's. A lesson the LLM can't write is logged and skipped."""
 
     def write(case: Case, report: IncidentReport, score: Score) -> None:
         if score.diagnoser == RulesDiagnoser.name:
@@ -49,7 +50,8 @@ def lesson_writer(llm: LlmProvider, limits: AgentLimits, folder: Path, ledger: T
         except (AgentUnavailable, DraftRefused):
             log.warning("no lesson from %s on %s", score.diagnoser, score.scenario_id, exc_info=True)
             return
-        (folder / f"{score.scenario_id}-{score.diagnoser}.md").write_text(lesson.text(), encoding="utf-8")
+        number = len(list(folder.glob("lesson-*.md"))) + 1
+        (folder / f"lesson-{number:02d}.md").write_text(lesson.text(), encoding="utf-8")
 
     return write
 
@@ -63,14 +65,17 @@ def experiment(
     lessons: Path,
     repeats: int = 1,
     ledger: TokenLedger | None = None,
+    also_learn_on: list[Scenario] | None = None,
 ) -> list[Score]:
-    """Empties `lessons`, runs the learning half with `learn` writing lessons there, scores the other half, adds
+    """Empties `lessons`, runs `also_learn_on` (scenarios never scored, such as the dev set) and the learning half
+    with `learn` writing lessons there, scores the other half, adds
     the lessons to `knowledge` (the one `make_case` uses) and scores that half again. Each score's split is its
     phase, from PHASES."""
     lessons.mkdir(parents=True, exist_ok=True)
     for old in lessons.glob("*.md"):
         old.unlink()
     learn_on, scored_on = halves(scenarios)
+    learn_on = [*(also_learn_on or []), *learn_on]
 
     def phase(name: str, among: list[Scenario], on_wrong: OnWrong | None = None) -> list[Score]:
         done = run(diagnosers, among, make_case, repeats, ledger, on_wrong)

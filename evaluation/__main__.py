@@ -2,7 +2,8 @@
 
 With --learning it runs the learning experiment instead, on the held-out test set by default: the LLM writes lessons
 from its mistakes on every other scenario (into --lessons-dir, apart from the runbooks), and the remaining scenarios are
-scored without and then with those lessons. It writes learning.md and learning.jsonl, leaving results.md as it is.
+scored without and then with those lessons. --learn-on-dev also writes lessons from the whole dev set, which is
+never scored then. It writes learning.md and learning.jsonl, leaving results.md as it is.
 
 B, C and D use every LLM the environment configures, chained as gpuops.container.llm_from_env does: Claude
 (ANTHROPIC_API_KEY), an OpenAI-compatible API (LLM_MODEL, LLM_API_KEY) and Ollama (OLLAMA_URL, OLLAMA_MODEL).
@@ -70,6 +71,8 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     names = args.sets or (["test"] if args.learning else list(SETS))
     if args.learning and len(names) > 1:
         raise SystemExit("the learning experiment runs on one set at a time: give --sets dev or --sets test")
+    if args.learn_on_dev and names != ["test"]:
+        raise SystemExit("--learn-on-dev goes with the learning experiment on the test set")
     needs_knowledge = bool(configs & {"C", "D"})
     if needs_knowledge and "EMBEDDINGS_URL" not in env:
         raise SystemExit(
@@ -101,6 +104,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         name: [s for s in scenarios if not args.scenarios or s.id in args.scenarios]
         for name, scenarios in load_sets(ROOT, names).items()
     }
+    # learned on only, never scored
+    extra = [s for s in load_sets(ROOT, ["dev"])["dev"] if not args.scenarios or s.id in args.scenarios]
+    extra = extra if args.learn_on_dev else []
     scores: dict[str, list[Score]] = {}
     with tempfile.TemporaryDirectory(prefix="gpuops-eval-") as workdir:
         make_case = case_maker(fleet, knowledge, Path(workdir))
@@ -108,7 +114,9 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
             if scenarios and args.learning and llm is not None:
                 lessons = Path(args.lessons_dir) / name
                 learn = lesson_writer(llm, LIMITS, lessons, ledger)
-                done = experiment(diagnosers, scenarios, make_case, knowledge, learn, lessons, args.repeats, ledger)
+                done = experiment(
+                    diagnosers, scenarios, make_case, knowledge, learn, lessons, args.repeats, ledger, extra
+                )
                 scores = {phase: [s for s in done if s.split == phase] for phase in PHASES}
             elif scenarios:
                 done = run(diagnosers, scenarios, make_case, args.repeats, ledger)
@@ -150,6 +158,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--scenarios", nargs="*", help="scenario ids; all by default")
     parser.add_argument("--out", default=str(ROOT / "results"))
     parser.add_argument("--learning", action="store_true", help="run the learning experiment (see above)")
+    parser.add_argument("--learn-on-dev", action="store_true", help="with --learning, learn from the dev set too")
     parser.add_argument("--lessons-dir", default=str(ROOT / "lessons"), help="where the LLM's lessons go, per set")
     return parser
 

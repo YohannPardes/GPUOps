@@ -81,6 +81,8 @@ LESSON: dict[str, Any] = {
     "concluded": "training alone needs more VRAM than the GPU has",
     "actually": "another job held most of the GPU's memory",
     "telling_evidence": ["VRAM was in use before training started"],
+    "applies_when": ["VRAM used under 80% of total", "no failed job"],
+    "does_not_apply_when": ["a job failed with CUDA out of memory"],
     "rule_of_thumb": "look at every job on the GPU before resizing one",
 }
 

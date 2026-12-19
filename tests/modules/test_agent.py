@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from typing import Any, get_args
 
 import pytest
+from langchain_core.messages import ToolMessage
 
 from gpuops.agent.agent import Agent, AgentUnavailable, DraftRefused
 from gpuops.domain.agent import AgentLimits, Budget
@@ -75,6 +76,8 @@ LESSON: dict[str, Any] = {
     "concluded": "thermal throttling",
     "actually": "a healthy GPU warming up under load",
     "telling_evidence": ["no throttle reason was ever reported"],
+    "applies_when": ["GPU temperature under 80 C", "throttle_reasons empty for the whole window"],
+    "does_not_apply_when": ["any throttle reason is reported"],
     "rule_of_thumb": "without a throttle reason, a warm GPU is not throttling",
 }
 HEALTHY = Correction(category="unknown", note="nothing was wrong: the GPU was warming up under a normal load")
@@ -288,6 +291,40 @@ def test_a_lesson_is_written_about_a_corrected_report() -> None:
     assert proposals.filed == []  # writing a lesson acts on nothing
 
 
+def test_a_lesson_is_written_after_looking_at_the_real_data() -> None:
+    llm = FakeLlm(answers=[LESSON], script=[("get_fleet_status", {})])
+    agent, _ = make_agent(llm)
+
+    agent.learn(wrong_report(), HEALTHY)
+
+    assert any(isinstance(m, ToolMessage) for m in llm.last_prompt)  # the model saw what a read tool returned
+
+
+def test_writing_a_lesson_can_only_read() -> None:
+    stop = ("stop_node", {"node_id": "workstation", "reason": "r"})
+    agent, proposals = make_agent(FakeLlm(answers=[LESSON], script=[stop]))
+
+    agent.learn(wrong_report(), HEALTHY)
+
+    assert proposals.filed == []
+
+
+def test_a_lesson_that_never_concludes_stays_within_the_drafting_budget() -> None:
+    llm = FakeLlm(answers=[LESSON], keeps_calling_tools=True)
+    agent, _ = make_agent(llm)
+
+    agent.learn(wrong_report(), HEALTHY)
+
+    assert llm.calls <= SMALL.max_tool_calls + 1
+
+
+def test_a_lesson_without_checkable_conditions_is_refused() -> None:
+    agent, _ = make_agent(FakeLlm(answers=[LESSON | {"applies_when": []}]))
+
+    with pytest.raises(DraftRefused):
+        agent.learn(wrong_report(), HEALTHY)
+
+
 def test_a_lesson_the_model_cannot_give_is_refused() -> None:
     agent, _ = make_agent(FakeLlm(answers=[]))
 
@@ -308,7 +345,8 @@ def test_a_lesson_reads_as_text_with_its_title_first() -> None:
     text = make_agent(FakeLlm(answers=[LESSON]))[0].learn(wrong_report(), HEALTHY).text()
 
     assert text.splitlines()[0].endswith(LESSON["title"])
-    assert all(part in text for part in (LESSON["actually"], LESSON["rule_of_thumb"], *LESSON["telling_evidence"]))
+    parts = [LESSON["actually"], LESSON["rule_of_thumb"], *LESSON["telling_evidence"], *LESSON["applies_when"]]
+    assert all(part in text for part in [*parts, *LESSON["does_not_apply_when"]])
 
 
 # --- an unreachable LLM ---

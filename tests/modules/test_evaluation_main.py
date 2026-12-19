@@ -89,3 +89,15 @@ def test_the_learning_experiment_writes_its_lessons_apart_from_the_runbooks(tmp_
     results = (tmp_path / "learning.md").read_text(encoding="utf-8")
     assert results.index("Without lessons") < results.index("With lessons")
     assert not (tmp_path / "results.md").exists()  # the dev and test results are left as they are
+
+
+def test_the_learning_experiment_can_also_learn_from_the_dev_set(tmp_path: Path) -> None:
+    env = {"OLLAMA_URL": "http://127.0.0.1:9", "OLLAMA_MODEL": "qwen3:8b"}
+    args = ["--configs", "B", "--learning", "--learn-on-dev", "--scenarios", "healthy", "t-oom-server-gpu0"]
+    main([*args, "--lessons-dir", str(tmp_path / "lessons"), "--out", str(tmp_path)], env=env)
+    scores = [json.loads(line) for line in (tmp_path / "learning.jsonl").read_text().splitlines()]
+    # the one test scenario given is the first of its half, so it is learned on; nothing of dev is ever scored
+    assert {(s["split"], s["scenario_id"]) for s in scores} == {
+        ("learned-on", "healthy"),
+        ("learned-on", "t-oom-server-gpu0"),
+    }
