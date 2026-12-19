@@ -7,12 +7,13 @@ Background loops call System.tick on a timer; tests call it directly so every ru
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from itertools import count
 from pathlib import Path
 from typing import get_args
 
 from fastapi import FastAPI
+from qdrant_client import QdrantClient
 
 from gpuops.actions.service import ActionHandler, ActionService
 from gpuops.agent.agent import Agent
@@ -20,6 +21,7 @@ from gpuops.agent.desk import IncidentDesk
 from gpuops.agent.tools import Backend
 from gpuops.api.app import create_app
 from gpuops.api.services import Services
+from gpuops.config import AppConfig
 from gpuops.decisions.base import DecisionModel
 from gpuops.domain.actions import (
     ActionKind,
@@ -37,15 +39,21 @@ from gpuops.domain.agent import AgentLimits
 from gpuops.domain.decisions import Answerer, DecisionRoutes
 from gpuops.domain.fleet import FleetConfig, NodeConfig
 from gpuops.domain.jobs import SchedulingConfig
+from gpuops.domain.monitoring import Severity
 from gpuops.domain.notifications import Notification
 from gpuops.fleet.cloud.base import CloudProvider
 from gpuops.fleet.cloud.burst import CloudBurst
 from gpuops.fleet.cloud.planner import BurstPlanner
+from gpuops.fleet.cloud.simulated import SimulatedProvider
 from gpuops.fleet.state import FleetState
 from gpuops.knowledge.chunker import Chunker
+from gpuops.knowledge.converters.base import DocumentConverter
+from gpuops.knowledge.converters.process import ProcessConverter
 from gpuops.knowledge.converters.text import TextConverter
 from gpuops.knowledge.embedder import Embedder
 from gpuops.knowledge.knowledge_base import KnowledgeBase
+from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
+from gpuops.knowledge.qdrant_store import QdrantVectorStore
 from gpuops.knowledge.vector_store import VectorStore
 from gpuops.llm.base import LlmProvider
 from gpuops.llm.metering import MeteredLlm, TokenLedger
@@ -58,6 +66,8 @@ from gpuops.node_agent.sources.nvml import NvmlSource
 from gpuops.node_agent.sources.replay import ReplaySource
 from gpuops.node_agent.sources.ssh import SshSource, ssh_runner
 from gpuops.notify.base import Notifier
+from gpuops.notify.ntfy import NtfyNotifier
+from gpuops.notify.router import NotificationRouter
 from gpuops.scheduler.placement import BestFitPlacement
 from gpuops.scheduler.scheduler import Scheduler
 from gpuops.storage.sqlite import (
@@ -87,12 +97,49 @@ class Dependencies:
     clock: Callable[[], datetime]
     answerers: dict[Answerer, DecisionModel]  # jev, llm, ollama; chained per need by DecisionRoutes
     cloud_providers: dict[str, CloudProvider] = field(default_factory=dict)
+    converter: DocumentConverter = field(default_factory=TextConverter)  # how the knowledge base reads documents
 
 
 @dataclass
 class System:
     api: FastAPI
     tick: Callable[[], None]  # one cycle: rules, investigations, placement, approved actions
+
+
+def build_dependencies(config: AppConfig, fleet: FleetConfig, env: Mapping[str, str]) -> Dependencies:
+    """The real implementations: the LLM from the environment (llm_from_env), ntfy when NTFY_TOPIC_URL is set,
+    embeddings and Qdrant from config.knowledge (EMBEDDINGS_API_KEY if the API needs one), Docling in a worker
+    process when config.knowledge.docling, and the simulated cloud provider when fleet.yaml enables it."""
+    kb = config.knowledge
+    embedder = OpenAICompatEmbedder(
+        kb.embeddings_url, kb.embeddings_model, kb.dimension, api_key=env.get("EMBEDDINGS_API_KEY", "EMPTY")
+    )
+    qdrant = QdrantClient(location=":memory:") if kb.qdrant_url == ":memory:" else QdrantClient(url=kb.qdrant_url)
+    channels: list[tuple[Notifier, Severity]] = []
+    if topic := env.get("NTFY_TOPIC_URL"):
+        channels.append((NtfyNotifier(topic, env.get("NTFY_TOKEN")), "critical"))
+    simulated = fleet.cloud.providers.get("simulated")
+    return Dependencies(
+        llm=llm_from_env(env),
+        notifier=NotificationRouter(channels),
+        embedder=embedder,
+        vector_store=QdrantVectorStore(qdrant, kb.collection, kb.dimension),
+        clock=lambda: datetime.now(UTC),
+        answerers={},
+        cloud_providers=(
+            {"simulated": SimulatedProvider(simulated.offers, fleet.gpu_models)}
+            if simulated and simulated.enabled
+            else {}
+        ),
+        converter=_docling() if kb.docling else TextConverter(),
+    )
+
+
+def _docling() -> DocumentConverter:
+    """Docling in its worker process. Imported here: it is an optional group, and slow to import."""
+    from gpuops.knowledge.converters.docling import DoclingConverter
+
+    return ProcessConverter(DoclingConverter)
 
 
 def build_system(
@@ -119,7 +166,7 @@ def build_system(
     actions = ActionService(SqliteActionStore(db_path), deps.notifier, handlers, clock)
 
     reserve = fleet.defaults.vram_reserve_gb
-    knowledge = KnowledgeBase(TextConverter(), Chunker(CHUNK_CHARS), deps.embedder, deps.vector_store, TOP_K)
+    knowledge = KnowledgeBase(deps.converter, Chunker(CHUNK_CHARS), deps.embedder, deps.vector_store, TOP_K)
     ledger = TokenLedger(limits.daily_tokens, clock)  # one daily cap for every LLM call
     backend = Backend(
         metrics=metrics,
