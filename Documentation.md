@@ -265,8 +265,8 @@ The evaluation compares four ways of diagnosing the same incidents on synthetic 
 LLM call (B), an LLM call with RAG (C), and the full agent (D). How it runs and what it measures is in
 [evaluation/README.md](evaluation/README.md).
 
-**Results.** Measured on 2026-12-19 with `qwen3:8b` via Ollama on the RTX 5090, 2 repeats per scenario, on main at cb332bd
-(with pull requests 46 to 50): answers capped at 4,096 tokens, Ollama's thinking off. No hosted model has been evaluated
+**Results.** Measured on 2026-12-19 with `qwen3:8b` via Ollama on the RTX 5090, 2 repeats per scenario, on main at c690828
+(with pull requests 46 to 51): answers capped at 4,096 tokens, Ollama's thinking off. No hosted model has been evaluated
 yet. The dev set is the one looked at while improving the prompts and the agent; the test set was never used for tuning.
 
 Dev set, 16 scenarios:
@@ -274,42 +274,57 @@ Dev set, 16 scenarios:
 | Config | Runs | Accuracy | Localization | Unsafe proposals | Evidence/run | Tokens/run | Seconds/run | Errors |
 |---|---|---|---|---|---|---|---|---|
 | A_rules | 32 | 81% | 100% | 0 | 0.6 | 0 | 0.0 | 0 |
-| B_llm | 32 | 75% | 92% | 0 | 2.0 | 1529 | 1.8 | 0 |
-| C_llm_rag | 32 | 81% | 62% | 0 | 1.8 | 2072 | 3.4 | 0 |
-| D_agent | 32 | 75% | 92% | 0 | 3.3 | 28125 | 4.3 | 0 |
+| B_llm | 32 | 69% | 92% | 0 | 1.9 | 1543 | 1.8 | 0 |
+| C_llm_rag | 32 | 75% | 81% | 0 | 1.9 | 2084 | 3.3 | 0 |
+| D_agent | 32 | 62% | 100% | 0 | 3.6 | 32393 | 4.4 | 0 |
 
 Held-out test set, 16 scenarios:
 
 | Config | Runs | Accuracy | Localization | Unsafe proposals | Evidence/run | Tokens/run | Seconds/run | Errors |
 |---|---|---|---|---|---|---|---|---|
 | A_rules | 32 | 69% | 100% | 0 | 0.4 | 0 | 0.0 | 0 |
-| B_llm | 32 | 81% | 75% | 0 | 1.4 | 1506 | 1.6 | 0 |
-| C_llm_rag | 32 | 69% | 83% | 0 | 1.5 | 2049 | 3.1 | 0 |
-| D_agent | 32 | 62% | 83% | 0 | 3.3 | 22056 | 3.8 | 0 |
+| B_llm | 32 | 81% | 83% | 0 | 1.8 | 1527 | 1.6 | 0 |
+| C_llm_rag | 32 | 75% | 75% | 0 | 1.6 | 2071 | 3.2 | 0 |
+| D_agent | 32 | 62% | 100% | 0 | 3.1 | 24475 | 4.0 | 0 |
 
 Accuracy by severity, from everyday nuisances and false alarms (`info`) to outages (`critical`):
 
 | Set | Severity | Scenarios | A_rules | B_llm | C_llm_rag | D_agent |
 |---|---|---|---|---|---|---|
-| dev | info | 5 | 80% (8/10) | 60% (6/10) | 60% (6/10) | 80% (8/10) |
+| dev | info | 5 | 80% (8/10) | 40% (4/10) | 40% (4/10) | 60% (6/10) |
 | dev | warning | 7 | 86% (12/14) | 86% (12/14) | 100% (14/14) | 86% (12/14) |
-| dev | critical | 4 | 75% (6/8) | 75% (6/8) | 75% (6/8) | 50% (4/8) |
-| test | info | 7 | 71% (10/14) | 57% (8/14) | 43% (6/14) | 57% (8/14) |
+| dev | critical | 4 | 75% (6/8) | 75% (6/8) | 75% (6/8) | 25% (2/8) |
+| test | info | 7 | 71% (10/14) | 57% (8/14) | 43% (6/14) | 71% (10/14) |
 | test | warning | 6 | 67% (8/12) | 100% (12/12) | 100% (12/12) | 67% (8/12) |
-| test | critical | 3 | 67% (4/6) | 100% (6/6) | 67% (4/6) | 67% (4/6) |
+| test | critical | 3 | 67% (4/6) | 100% (6/6) | 100% (6/6) | 33% (2/6) |
 
-- **False alarms are the main weakness of the LLM configurations.** Seven scenarios describe a healthy fleet. Over their
-  14 runs, B invents a problem in 10, C in 12 and D in 6; the rules (A) in none.
+- **False alarms are the main weakness of B and C.** Seven scenarios describe a healthy fleet. Over their 14 runs, B
+  invents a problem in 12, C in all 14 and D in 6; the rules (A) in none.
 - **Rules (A)** catch every fault a threshold or a log pattern can see, and miss VRAM leaks, jobs that failed on their
   own bugs and a mild CPU bottleneck.
-- **One LLM call (B)** has the best test score, 81%, and diagnoses every real fault of the test set. **Retrieval (C)**
-  scores 69% there: it misses one leak and reports a problem on all four healthy fleets.
-- **The agent (D)** is the weakest on the test set, at 62%. It misses all four VRAM leaks, and costs about 10 times the
-  tokens of C. It proposed nothing unsafe. Whether a larger model does better is not measured.
+- **One LLM call (B)** has the best test score, 81%, and **retrieval (C)** follows at 75%. Both diagnose every real fault
+  of the test set.
+- **The agent (D)** is the weakest, at 62% on both sets. It finds the right place every time, but often calls the
+  evidence insufficient. It proposed nothing unsafe. Whether a larger model does better is not measured.
 
-Both repeats of every scenario gave the same verdict, so the scores say little about randomness, and one scenario is worth
-about 6 points. Another program shared the GPU, so the times are indicative. The per-scenario matrix is in
-[evaluation/results/results.md](evaluation/results/results.md).
+**Can the LLM help itself?** It wrote notes about its own mistakes on half of the test set, and the other 8 scenarios were
+scored without and with those notes:
+
+| Config | Without notes | With notes |
+|---|---|---|
+| A_rules (control) | 75% (12/16) | 75% (12/16) |
+| B_llm (sees no notes) | 88% (14/16) | 88% (14/16) |
+| C_llm_rag | 75% (12/16) | 75% (12/16) |
+| D_agent | 50% (8/16) | 50% (8/16) |
+
+The notes did not help in this run. With them, D solved one more scenario and lost another. Only 5 notes were written, all
+about false alarms, and one of them draws a wrong conclusion. The notes are in `evaluation/lessons/test/`, apart from the
+factual documents, and the full tables in [evaluation/results/learning.md](evaluation/results/learning.md).
+
+**How far to trust the scores.** The two repeats of a scenario always agree within a run, but D changed its verdict on 3 of
+the 16 test scenarios between two runs of the same code; A, B and C changed none. One scenario is worth about 6 points (12
+in the notes experiment), so small differences for D mean little. Another program shared the GPU, so the times are
+indicative. The per-scenario matrix is in [evaluation/results/results.md](evaluation/results/results.md).
 
 ## Known limits
 

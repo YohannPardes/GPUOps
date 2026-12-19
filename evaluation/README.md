@@ -91,6 +91,9 @@ read a change of one or two scenarios as noise.
 
 `results/results.md` holds a run of all four configurations with `qwen3:8b` via Ollama, on the dev and the test set, with
 the accuracy by severity. Rules catch every fault a threshold or a log pattern can see, never raise a false alarm, and
-miss VRAM leaks and jobs that failed on their own bugs. One LLM call finds most of those too, but it, retrieval and the
-agent all invent problems on healthy fleets. The agent is the weakest on the test set with this small model. No hosted
-model has been evaluated yet.
+miss VRAM leaks and jobs that failed on their own bugs. One LLM call and retrieval find most of those too, but invent
+problems on healthy fleets. The agent is the weakest with this small model. No hosted model has been evaluated yet.
+
+`results/learning.md` holds the learning experiment with the same model: the lessons it wrote, kept in `lessons/test/`, did
+not change the score of C or D. The agent's verdicts also change between runs of the same code (3 of the 16 test scenarios),
+so compare its scores over several runs before reading much into one.
