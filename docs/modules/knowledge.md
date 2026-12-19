@@ -72,7 +72,7 @@ kb.search(query: str, k: int | None = None, filters: dict[str, str] | None = Non
 
 ## Configuration
 
-`OpenAICompatEmbedder(base_url, model, dimension, batch_size=32, timeout=30.0, max_retries=2, api_key="EMPTY")`
+`OpenAICompatEmbedder(base_url, model, dimension, batch_size=32, timeout=120.0, max_retries=2, api_key=None)`. An empty or missing `api_key` sends no `Authorization` header.
 - Sends texts in batches of `batch_size`.
 - The HTTP transport retries connection failures. Responses 429, 500, 502, 503 and 504 are retried up to `max_retries` times, after waits of 0.5 s, 1 s, and so on. Other 4xx responses are not retried.
 - `dimension` must match the model's output. A mismatch raises `EmbeddingError`.
@@ -83,7 +83,7 @@ kb.search(query: str, k: int | None = None, filters: dict[str, str] | None = Non
 - Indexes `metadata.doc_id` and `metadata.kind`, which deletes and the agent's filters use. In-process Qdrant ignores these indexes.
 - Pass `dimension=embedder.dimension`.
 
-Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_store` through `Dependencies` and builds one `KnowledgeBase` with `TextConverter`, 1,500-character chunks (`CHUNK_CHARS`) and `top_k=5` (`TOP_K`). The agent's `search_knowledge` tool reads it, and the `IncidentDesk` (`gpuops/agent/desk.py`) ingests every incident report it files, as `kind="incident"`. In production, `build_dependencies` builds them from the `knowledge` section of config.yaml (embeddings URL, model, dimension, Qdrant URL, collection), with `EMBEDDINGS_API_KEY` from the environment; `knowledge.docling: true` swaps `TextConverter` for `DoclingConverter` in a `ProcessConverter` worker. `build_knowledge(config.knowledge, env)` builds the same knowledge base without an LLM, for the ingest command.
+Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_store` through `Dependencies` and builds one `KnowledgeBase` with `TextConverter`, 1,500-character chunks (`CHUNK_CHARS`) and `top_k=5` (`TOP_K`). The agent's `search_knowledge` tool reads it, and the `IncidentDesk` (`gpuops/agent/desk.py`) ingests every incident report it files, as `kind="incident"`. In production, `build_dependencies` builds them from the `knowledge` section of config.yaml (embeddings URL, model, dimension, `embeddings_timeout_s`, Qdrant URL, collection), with `EMBEDDINGS_API_KEY` (empty means none) from the environment; `knowledge.docling: true` swaps `TextConverter` for `DoclingConverter` in a `ProcessConverter` worker. `build_knowledge(config.knowledge, env)` builds the same knowledge base without an LLM, for the ingest command.
 
 ## Loading business documents
 

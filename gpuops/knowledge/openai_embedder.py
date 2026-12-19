@@ -25,9 +25,9 @@ class OpenAICompatEmbedder(Embedder):
         model: str,
         dimension: int,
         batch_size: int = 32,
-        timeout: float = 30.0,
+        timeout: float = 120.0,  # a cold Ollama loads the model before its first answer
         max_retries: int = 2,
-        api_key: str = "EMPTY",
+        api_key: str | None = None,  # None or "": no Authorization header (Ollama needs none)
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -35,10 +35,11 @@ class OpenAICompatEmbedder(Embedder):
         self.dimension = dimension
         self.batch_size = batch_size
         self.max_retries = max_retries
+        self.timeout = timeout
         self._sleep = sleep
         self._client = httpx.Client(
             base_url=base_url,
-            headers={"Authorization": f"Bearer {api_key}"},
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
             timeout=timeout,
             # the transport retries connection failures (server down, refused); _post retries busy answers
             transport=transport or httpx.HTTPTransport(retries=max_retries),

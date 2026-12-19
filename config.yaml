@@ -36,6 +36,7 @@ knowledge:
   # A hosted alternative: https://api.openai.com/v1, text-embedding-3-small, 1536, with EMBEDDINGS_API_KEY set.
   embeddings_url: http://gpu-pc:11434/v1   # replace gpu-pc with the PC's LAN address
   embeddings_model: nomic-embed-text
+  embeddings_timeout_s: 120    # per request; the first one waits for a cold Ollama to load the model
   dimension: 768               # must match the model; changing it needs a new collection
   qdrant_url: http://localhost:6333
   collection: gpuops

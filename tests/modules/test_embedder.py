@@ -51,9 +51,7 @@ def server_embedder() -> OpenAICompatEmbedder:
     if not url:
         pytest.skip("EMBEDDINGS_URL is not set")
     model, dimension = os.environ["EMBEDDINGS_MODEL"], int(os.environ["EMBEDDINGS_DIMENSION"])
-    return OpenAICompatEmbedder(
-        url, model, dimension, batch_size=2, api_key=os.environ.get("EMBEDDINGS_API_KEY", "EMPTY")
-    )
+    return OpenAICompatEmbedder(url, model, dimension, batch_size=2, api_key=os.environ.get("EMBEDDINGS_API_KEY"))
 
 
 @pytest.fixture(params=["hash", "openai-compat", pytest.param("openai-compat-server", marks=pytest.mark.integration)])
@@ -173,3 +171,50 @@ def test_a_client_error_is_not_retried() -> None:
     with pytest.raises(EmbeddingError):
         make_embedder(handler, max_retries=2).embed(["disk full"])
     assert len(requests) == 1
+
+
+def capture(seen: list[httpx.Request]) -> Handler:
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return text_vectors(request)
+
+    return handler
+
+
+@pytest.mark.parametrize("key", ["", None])
+def test_without_an_api_key_no_authorization_header_is_sent(key: str | None) -> None:
+    seen: list[httpx.Request] = []
+    embedder = OpenAICompatEmbedder(
+        "http://test/v1", "m", DIM, api_key=key, transport=httpx.MockTransport(capture(seen))
+    )
+
+    embedder.embed(["disk full"])
+
+    assert "authorization" not in seen[0].headers  # an empty "Bearer " header is refused before it is sent
+
+
+def test_an_api_key_is_sent_as_a_bearer_token() -> None:
+    seen: list[httpx.Request] = []
+    embedder = OpenAICompatEmbedder(
+        "http://test/v1", "m", DIM, api_key="k", transport=httpx.MockTransport(capture(seen))
+    )
+
+    embedder.embed(["disk full"])
+
+    assert seen[0].headers["authorization"] == "Bearer k"
+
+
+def test_a_request_waits_up_to_the_timeout() -> None:
+    seen: list[httpx.Request] = []
+    embedder = OpenAICompatEmbedder(
+        "http://test/v1", "m", DIM, timeout=300, transport=httpx.MockTransport(capture(seen))
+    )
+
+    embedder.embed(["disk full"])
+
+    assert set(seen[0].extensions["timeout"].values()) == {300}
+    assert embedder.timeout == 300
+
+
+def test_the_default_timeout_covers_a_cold_model_load() -> None:
+    assert OpenAICompatEmbedder("http://test/v1", "m", DIM).timeout >= 120  # Ollama loading a model takes over 30 s
