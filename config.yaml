@@ -32,10 +32,11 @@ decisions:                     # answerers to try in order for each need: rules,
   routing: [rules, jev, llm]
 
 knowledge:
-  # Any OpenAI-compatible /embeddings API. For Ollama on the GPU PC: http://<pc>:11434/v1, nomic-embed-text, 768.
-  embeddings_url: https://api.openai.com/v1
-  embeddings_model: text-embedding-3-small
-  dimension: 1536              # must match the model; changing it needs a new collection
+  # Any OpenAI-compatible /embeddings API (Claude has none). Default: Ollama on the GPU PC (ollama pull nomic-embed-text).
+  # A hosted alternative: https://api.openai.com/v1, text-embedding-3-small, 1536, with EMBEDDINGS_API_KEY set.
+  embeddings_url: http://gpu-pc:11434/v1   # replace gpu-pc with the PC's LAN address
+  embeddings_model: nomic-embed-text
+  dimension: 768               # must match the model; changing it needs a new collection
   qdrant_url: http://localhost:6333
   collection: gpuops
   docling: false               # true reads PDF and DOCX; needs `uv sync --group docling`
