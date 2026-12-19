@@ -17,8 +17,6 @@ SOME = [SCENARIOS["oom-workstation"], SCENARIOS["healthy"]]
 LESSON: dict[str, Any] = {
     "title": "Normal readings are not a fault",
     "symptoms": ["every reading in range"],
-    "concluded": "CUDA out of memory",
-    "actually": "a healthy machine",
     "telling_evidence": ["VRAM well under the total", "no failed job"],
     "applies_when": ["VRAM used under 80% of total", "no failed job"],
     "does_not_apply_when": ["a job failed with CUDA out of memory"],

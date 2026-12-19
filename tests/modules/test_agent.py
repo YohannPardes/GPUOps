@@ -73,8 +73,6 @@ RULE = {
 LESSON: dict[str, Any] = {
     "title": "A short spike under the thresholds is not a fault",
     "symptoms": ["GPU at 60 C for a minute while a job ran"],
-    "concluded": "thermal throttling",
-    "actually": "a healthy GPU warming up under load",
     "telling_evidence": ["no throttle reason was ever reported"],
     "applies_when": ["GPU temperature under 80 C", "throttle_reasons empty for the whole window"],
     "does_not_apply_when": ["any throttle reason is reported"],
@@ -325,6 +323,35 @@ def test_a_lesson_without_checkable_conditions_is_refused() -> None:
         agent.learn(wrong_report(), HEALTHY)
 
 
+def test_what_was_concluded_and_what_was_true_come_from_the_report_and_the_correction() -> None:
+    swapped = LESSON | {"concluded": "a healthy GPU", "actually": "thermal throttling"}  # the model mixes them up
+    lesson = make_agent(FakeLlm(answers=[swapped]))[0].learn(wrong_report(), HEALTHY)
+
+    assert "thermal_throttling" in lesson.concluded and HEALTHY.note not in lesson.concluded
+    assert HEALTHY.note in lesson.actually and "unknown" in lesson.actually
+
+
+@pytest.mark.parametrize("title", ["Conclusion", "Lesson", "lesson learned", ""])
+def test_a_lesson_without_a_real_title_is_refused(title: str) -> None:
+    agent, _ = make_agent(FakeLlm(answers=[LESSON | {"title": title}]))
+
+    with pytest.raises(DraftRefused):
+        agent.learn(wrong_report(), HEALTHY)
+
+
+@pytest.mark.parametrize(
+    "field", ["title", "symptoms", "telling_evidence", "applies_when", "does_not_apply_when", "rule_of_thumb"]
+)
+@pytest.mark.parametrize("word", ["workstation", "Hidden"])  # a node of the backend's fleet, a guess
+def test_a_lesson_that_names_a_machine_or_guesses_at_hidden_things_is_refused(field: str, word: str) -> None:
+    value = LESSON[field]
+    bad = f"{value} on {word}" if isinstance(value, str) else [*value, f"seen on {word}"]
+    agent, _ = make_agent(FakeLlm(answers=[LESSON | {field: bad}]))
+
+    with pytest.raises(DraftRefused):
+        agent.learn(wrong_report(), HEALTHY)
+
+
 def test_a_lesson_the_model_cannot_give_is_refused() -> None:
     agent, _ = make_agent(FakeLlm(answers=[]))
 
@@ -345,7 +372,7 @@ def test_a_lesson_reads_as_text_with_its_title_first() -> None:
     text = make_agent(FakeLlm(answers=[LESSON]))[0].learn(wrong_report(), HEALTHY).text()
 
     assert text.splitlines()[0].endswith(LESSON["title"])
-    parts = [LESSON["actually"], LESSON["rule_of_thumb"], *LESSON["telling_evidence"], *LESSON["applies_when"]]
+    parts = [HEALTHY.note, LESSON["rule_of_thumb"], *LESSON["telling_evidence"], *LESSON["applies_when"]]
     assert all(part in text for part in [*parts, *LESSON["does_not_apply_when"]])
 
 
