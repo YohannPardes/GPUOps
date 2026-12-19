@@ -20,6 +20,7 @@ class OpenAICompatProvider(LlmProvider):
         max_retries: int = 1,
     ) -> None:
         # one model, so one HTTP client whose connections are reused; a request never waits past timeout_s
+        self._timeout_s = timeout_s
         self._model = ChatOpenAI(
             model=model,
             api_key=SecretStr(api_key),
@@ -29,5 +30,11 @@ class OpenAICompatProvider(LlmProvider):
             max_retries=max_retries,
         )
 
-    def chat_model(self) -> BaseChatModel:
-        return self._model
+    def chat_model(self, timeout_s: float | None = None) -> BaseChatModel:
+        if timeout_s is None or timeout_s >= self._timeout_s:
+            return self._model
+        # a copy whose client has the shorter timeout; with_options keeps the same connection pool
+        root = self._model.root_client.with_options(timeout=timeout_s)
+        return self._model.model_copy(
+            update={"root_client": root, "client": root.chat.completions, "request_timeout": timeout_s}
+        )

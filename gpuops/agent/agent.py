@@ -99,7 +99,9 @@ class Agent:
     def _draft[D: BaseModel](self, schema: type[D], instructions: str, text: str) -> D:
         if self._ledger.exhausted():
             raise AgentUnavailable("the daily LLM token cap is reached")
-        draft = ask_structured(self._llm, schema, [SystemMessage(instructions), HumanMessage(text)])
+        draft = ask_structured(
+            self._llm, schema, [SystemMessage(instructions), HumanMessage(text)], self._limits.drafting.timeout_s
+        )
         if draft is None:
             raise DraftRefused(f"the model gave no valid {schema.__name__}")
         return draft

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from gpuops.api.schemas import FromText, JobView
 from gpuops.api.services import Svc
@@ -24,9 +24,15 @@ def draft_from_text(request: FromText, services: Svc) -> JobSpec:
 
 
 @router.get("")
-def list_jobs(services: Svc, status: JobStatus | None = None) -> list[JobView]:
-    """Queued jobs in the order they will be offered a GPU: highest importance first, then oldest."""
-    return [_view(job, services.clock()) for job in services.scheduler.jobs(status)]
+def list_jobs(
+    services: Svc,
+    status: JobStatus | None = None,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> list[JobView]:
+    """One page of jobs, in the order they are offered a GPU: highest importance first, then oldest."""
+    jobs = services.scheduler.jobs(status)[offset : offset + limit]
+    return [_view(job, services.clock()) for job in jobs]
 
 
 @router.get("/{job_id}")

@@ -36,7 +36,7 @@ Build it with `Agent(llm, backend, limits, ledger=None)`. It uses `backend.clock
 
 1. The model calls tools until it stops, or until one of these limits is reached:
    - `budget.max_tool_calls`
-   - `budget.timeout_s` (wall clock)
+   - `budget.timeout_s` (wall clock). Each model call is also given the time left as its request timeout, so a hung call can't outlive the run.
    - `budget.max_tokens` (the run's own count)
    - `stall_after_calls` stale calls in a row
    - the daily cap
@@ -177,8 +177,8 @@ Real models and Jev are opt-in with `uv run pytest -m integration`. That needs `
 ## Known limits
 
 - **Decision models aren't wired.** `build_system` accepts `decision_routes` and `Dependencies.answerers`, but nothing turns `DecisionRoutes` into chains yet, and Jev isn't connected.
-- **Time budget.** `timeout_s` is checked between calls. A run can overrun it by up to one provider timeout.
-- **Unused drafting budget.** `limits.drafting` isn't used: a draft is one call, bounded only by the provider timeout and the daily cap.
+- **Time budget.** A run can overrun `timeout_s` only by its conclusion, which always gets at least `CONCLUDE_MIN_S` (15 s). A call that times out makes the agent unavailable for that run.
+- **Drafting budget.** Only `limits.drafting.timeout_s` is used: a draft is one call, with that request timeout.
 - **Grounding** checks where evidence came from, not what it says.
 - **The cap doesn't stop the LLM decision answerer.** Past the daily cap, `LlmDecisionModel` still calls the LLM: the meter counts its tokens but doesn't refuse. That contradicts the `daily_tokens` comment ("only deterministic work and Jev continue").
 - **"Jev is never the only one" isn't enforced.** `DecisionRoutes` says so, but a route of just `["jev"]` validates.

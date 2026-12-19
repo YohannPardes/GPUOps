@@ -232,6 +232,15 @@ def test_a_job_is_drafted_from_plain_language() -> None:
     assert proposals.filed == []  # a draft is only a draft
 
 
+def test_a_draft_never_waits_past_the_drafting_budget() -> None:
+    llm = FakeLlm(answers=[RULE])
+    agent, _ = make_agent(llm)
+
+    agent.draft_rule("tell me when the GPU is above 85 °C for a minute")
+
+    assert llm.timeouts and all(t is not None and t <= SMALL.timeout_s for t in llm.timeouts)
+
+
 @pytest.mark.parametrize(
     ("draft", "answer"),
     [("draft_rule", RULE | {"conditions": []}), ("draft_job", JOB | {"estimated_vram_gb": -5, "importance": 9})],

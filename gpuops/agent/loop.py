@@ -16,6 +16,7 @@ from gpuops.llm.base import LlmProvider
 from gpuops.llm.metering import TokenLedger
 
 MAX_TOOL_OUTPUT_CHARS = 8_000  # what the model sees of one tool's output; the rest is cut
+CONCLUDE_MIN_S = 15.0  # the conclusion gets at least this long, even when the run's time is up
 
 
 class AgentUnavailable(Exception):
@@ -51,22 +52,23 @@ class ToolLoop:
         Records every successful tool call in `trace`, and sets trace.exhausted when a limit cut the run short.
         AgentUnavailable if the provider fails. `messages` is left unchanged."""
         messages = list(messages)
-        model = self._llm.chat_model().bind_tools(tools)
         by_name = {t.name: t for t in tools}
         started, calls, tokens, stale = self._clock(), 0, 0, 0
         asked: set[str] = set()  # the tool calls already made, with their arguments
         while True:
-            elapsed = (self._clock() - started).total_seconds()
+            left = budget.timeout_s - (self._clock() - started).total_seconds()
             if (
                 calls >= budget.max_tool_calls
-                or elapsed >= budget.timeout_s
+                or left <= 0
                 or tokens >= budget.max_tokens
                 or stale >= self._stall_after_calls
                 or self._ledger.exhausted()
             ):
                 trace.exhausted = True
                 break
-            reply = _provider_call(lambda: model.invoke(messages))
+            # a call that hangs can't take more than the time left in the run
+            model = self._llm.chat_model(timeout_s=left).bind_tools(tools)
+            reply = _provider_call(lambda: model.invoke(messages))  # noqa: B023 (called at once)
             # the run's own budget; the daily ledger is charged by the metered provider, for every module's calls
             tokens += _tokens(reply)
             messages.append(reply)
@@ -88,13 +90,16 @@ class ToolLoop:
                     asked.add(key)
                 messages.append(ToolMessage(output, tool_call_id=call["id"]))
         messages.append(HumanMessage(CONCLUDE))
-        return ask_structured(self._llm, schema, messages)
+        left = budget.timeout_s - (self._clock() - started).total_seconds()
+        return ask_structured(self._llm, schema, messages, max(left, CONCLUDE_MIN_S))
 
 
-def ask_structured[T: BaseModel](llm: LlmProvider, schema: type[T], messages: list[BaseMessage]) -> T | None:
-    """One structured-output call. None if the model gave no valid `schema`; AgentUnavailable if the provider
-    fails."""
-    chat = llm.chat_model().with_structured_output(schema, include_raw=True)
+def ask_structured[T: BaseModel](
+    llm: LlmProvider, schema: type[T], messages: list[BaseMessage], timeout_s: float
+) -> T | None:
+    """One structured-output call that waits at most timeout_s. None if the model gave no valid `schema`;
+    AgentUnavailable if the provider fails or times out."""
+    chat = llm.chat_model(timeout_s=timeout_s).with_structured_output(schema, include_raw=True)
     out = _provider_call(lambda: chat.invoke(messages))  # parsing errors come back in out, they aren't raised
     parsed = out["parsed"] if isinstance(out, dict) else None
     return parsed if isinstance(parsed, schema) else None
