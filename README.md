@@ -77,15 +77,16 @@ One process serves the API with uvicorn and runs, on background threads, the tic
 seconds (rules, investigations, approved actions, placement, cloud planning, telemetry pruning) and the Telegram
 bot. Ctrl+C or `docker compose stop` stops the API, then lets the current tick finish.
 
-**Load the runbooks into the knowledge base**, once and whenever they change:
+**Load the runbooks and the GPU documentation into the knowledge base**, once and whenever they change:
 
 ```sh
-uv run --env-file .env python -m gpuops.ingest docs/runbooks --config config.yaml
+uv run --env-file .env python -m gpuops.ingest docs/runbooks docs/knowledge --config config.yaml
 ```
 
-With Compose: `docker compose run --rm -v ./docs/runbooks:/docs:ro gpuops python -m gpuops.ingest /docs`. It reads
-`.md` and `.txt` as text, and `.pdf` and `.docx` when `knowledge.docling` is true. Files named `policy-*` become
-policies, `profile-*` profiles, and the rest runbooks (`--kind`). Re-running replaces each document. Run it once
+With Compose: `docker compose run --rm -v ./docs:/docs:ro gpuops python -m gpuops.ingest /docs/runbooks /docs/knowledge`.
+It reads `.md` and `.txt` as text, and `.pdf` and `.docx` when `knowledge.docling` is true. Files named `policy-*`
+become policies, `profile-*` profiles, and the rest runbooks (`--kind`), unless a file's YAML front matter sets its
+`kind`, `title`, `source` and `url`, as every file in `docs/knowledge/` does. Re-running replaces each document. Run it once
 before the first investigation; incident reports are added to the knowledge base on their own as they are filed.
 
 **Node agent**, on each GPU machine listed in `fleet.yaml`, natively (it needs the GPU driver):

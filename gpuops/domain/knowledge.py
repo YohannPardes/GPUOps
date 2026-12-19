@@ -13,6 +13,7 @@ class DocMetadata(BaseModel):
     source: str  # e.g. "pytorch", "nvidia-cuda", "internal"
     title: str
     version: str | None = None
+    url: str | None = None  # where the document comes from, so an answer can cite it
     framework: str | None = None
     error_category: str | None = None
 

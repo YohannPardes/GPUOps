@@ -86,6 +86,12 @@ def test_retrieved_documents_are_recorded(backend: Backend) -> None:
     assert trace.docs_retrieved == {"rb-dataloader"}
 
 
+def test_knowledge_hits_carry_the_title_and_url_to_cite(backend: Backend) -> None:
+    hits = json.loads(call(make_tools(backend, Trace()), "search_knowledge", query="GPU underutilized CPU saturated"))
+
+    assert hits and all(h["title"] == "t" and "url" in h for h in hits)
+
+
 def test_knowledge_can_be_searched_by_kind(backend: Backend) -> None:
     trace = Trace()
 

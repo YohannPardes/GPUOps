@@ -94,3 +94,57 @@ def test_the_shipped_runbooks_all_go_in(kb: KnowledgeBase) -> None:
     results = ingest_folder(kb, ROOT / "docs" / "runbooks")
 
     assert results and all(r.error is None and r.chunks > 0 for r in results)
+
+
+FRONT_MATTER = """---
+title: "nvidia-smi: reading the output"
+kind: documentation
+source: nvidia
+url: https://docs.nvidia.com/deploy/nvidia-smi/index.html
+license: "NVIDIA copyright; summarized"
+retrieved: 2026-12-19
+---
+
+# nvidia-smi
+
+Perf shows the P-state, from P0 (fastest) to P12.
+"""
+
+
+def test_front_matter_sets_the_title_kind_source_and_url(kb: KnowledgeBase, tmp_path: Path) -> None:
+    (tmp_path / "nvidia-smi.md").write_text(FRONT_MATTER)
+
+    [result] = ingest_folder(kb, tmp_path)
+
+    assert result.error is None
+    [hit] = kb.search("P-state", k=1)
+    meta = hit.chunk.metadata
+    assert (meta.kind, meta.source, meta.title) == ("documentation", "nvidia", "nvidia-smi: reading the output")
+    assert meta.url == "https://docs.nvidia.com/deploy/nvidia-smi/index.html"
+
+
+def test_front_matter_is_not_part_of_the_searchable_text(kb: KnowledgeBase, tmp_path: Path) -> None:
+    (tmp_path / "nvidia-smi.md").write_text(FRONT_MATTER)
+
+    ingest_folder(kb, tmp_path)
+
+    texts = [h.chunk.text for h in kb.search("license retrieved", k=100)]
+    assert texts and not any("retrieved:" in t or "license:" in t for t in texts)
+
+
+def test_files_without_front_matter_have_no_url(kb: KnowledgeBase, tmp_path: Path) -> None:
+    (tmp_path / "rb-disk.md").write_text("Disk full\n\nFree space.")
+
+    ingest_folder(kb, tmp_path)
+
+    [hit] = kb.search("disk", k=1)
+    assert hit.chunk.metadata.url is None and hit.chunk.metadata.source == "internal"
+
+
+def test_the_shipped_knowledge_documents_all_go_in_as_documentation_with_a_url(kb: KnowledgeBase) -> None:
+    results = ingest_folder(kb, ROOT / "docs" / "knowledge")
+
+    assert results and all(r.error is None and r.chunks > 0 for r in results)
+    metas = {h.chunk.metadata.doc_id: h.chunk.metadata for h in kb.search("GPU", k=1000)}
+    assert set(metas) == {r.doc_id for r in results}
+    assert all(m.kind == "documentation" and m.url for m in metas.values())

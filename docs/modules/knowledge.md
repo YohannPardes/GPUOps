@@ -87,20 +87,23 @@ Wiring: `build_system` (`gpuops/container.py`) takes `embedder` and `vector_stor
 
 ## Loading business documents
 
-`python -m gpuops.ingest <folder> --config config.yaml` loads a folder of documents into the knowledge base the control plane searches (same embeddings, Qdrant URL and collection):
+`python -m gpuops.ingest <folder>... --config config.yaml` loads one or more folders of documents into the knowledge base the control plane searches (same embeddings, Qdrant URL and collection):
 
 ```sh
-uv run --env-file .env python -m gpuops.ingest docs/runbooks --config config.yaml
+uv run --env-file .env python -m gpuops.ingest docs/runbooks docs/knowledge --config config.yaml
 # with Docker Compose, while Qdrant runs:
-docker compose run --rm -v ./docs/runbooks:/docs:ro gpuops python -m gpuops.ingest /docs
+docker compose run --rm -v ./docs:/docs:ro gpuops python -m gpuops.ingest /docs/runbooks /docs/knowledge
 ```
 
 - `ingest_folder(knowledge, folder, default_kind="runbook")` (`folder.py`) reads `.md`, `.txt`, `.pdf` and `.docx` files recursively and skips other files. `.md` and `.txt` are read as plain text. PDF and DOCX need `knowledge.docling: true` and the Docling group; without them they are reported as failed.
 - The doc id is the file's path under the folder without its extension, so running the command again replaces each document instead of duplicating it. Deleting a file does not remove its document.
 - Files named `policy-*` are policies and `profile-*` profiles; the others get `--kind` (`runbook` by default, or `documentation`). The title is a text file's first non-empty line, else the file name.
+- A text file may start with YAML front matter between `---` lines. Its `title`, `kind`, `source`, `version` and `url` override the above, and the front matter itself is not ingested. `url` is kept in `DocMetadata.url`, and `search_knowledge` returns each hit's title and url so answers can cite them.
 - It prints one line per file and exits with 1 if any file failed.
 
 `docs/runbooks/` is the shipped corpus: the runbooks and action policy of `evaluation/knowledge/` (copied, so the evaluation's corpus stays fixed), plus policies on job importance and cloud spend and a runbook for jobs stuck in the queue. Keep a README out of that folder, since it would be ingested too.
+
+`docs/knowledge/` is the documentation corpus for the chat (kind `documentation`): GPU specs (`gpus/`), nvidia-smi, NVML, throttling, Xid and drivers (`nvidia/`), PyTorch CUDA memory, OOM, mixed precision, checkpointing and multi-GPU (`pytorch/`), NCCL, cloud GPUs, containers, and how GPUOps itself works (`gpuops/`). Each file's front matter names its source URL and license. NVIDIA material is summarized in our own words with links; PyTorch (BSD-3-Clause), MIT and Apache sources are adapted with attribution, and files built on the ML Engineering book are CC BY-SA 4.0. The sandbox that gathered them could not reach docs.nvidia.com or pytorch.org directly, so the Xid guidance and the consumer-GPU specs say where they come from.
 
 ## Docling (optional)
 

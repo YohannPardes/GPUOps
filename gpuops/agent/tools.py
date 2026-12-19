@@ -26,7 +26,7 @@ from gpuops.domain.actions import (
 )
 from gpuops.domain.fleet import CloudOffer, GpuRequirement
 from gpuops.domain.jobs import JobSpec, JobStatus, Placement
-from gpuops.domain.knowledge import DocKind
+from gpuops.domain.knowledge import DocKind, Hit
 from gpuops.domain.monitoring import RuleDraft, Severity
 from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.storage.base import JobStore, MetricsStore, NodeStore
@@ -117,7 +117,7 @@ def read_tools(backend: Backend, trace: Trace) -> list[BaseTool]:
         """Runbooks, documentation and policies relevant to the query; kind="incident" searches past incidents."""
         hits = backend.knowledge.search(query, filters={"kind": kind} if kind else None)
         trace.docs_retrieved.update(h.chunk.metadata.doc_id for h in hits)
-        return _json([{"doc_id": h.chunk.metadata.doc_id, "text": h.chunk.text} for h in hits])
+        return _json([_hit(h) for h in hits])
 
     @tool
     def get_cloud_offers(min_vram_gb: float, gpus: int = 1) -> str:
@@ -197,6 +197,11 @@ def action_tools(backend: Backend, trace: Trace, incident_id: str | None = None)
         create_monitoring_rule,
         send_notification,
     ]
+
+
+def _hit(hit: Hit) -> dict[str, Any]:
+    meta = hit.chunk.metadata
+    return {"doc_id": meta.doc_id, "title": meta.title, "url": meta.url, "text": hit.chunk.text}
 
 
 def _json(value: Any) -> str:
