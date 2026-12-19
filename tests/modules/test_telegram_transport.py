@@ -1,5 +1,5 @@
 """The ChatTransport contract. TelegramBotApi runs it against a fake Telegram server (no network), and again
-against the real Bot API under the `integration` marker, which needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID."""
+against the real Bot API under the `integration` marker, which needs TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID."""
 
 import itertools
 import json
@@ -205,7 +205,7 @@ def test_a_long_rate_limit_is_a_transport_failure_without_waiting() -> None:
 
 @pytest.mark.integration
 def test_the_real_bot_api_sends_a_message() -> None:
-    token, chat_id = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
+    token, chat_id = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_ADMIN_CHAT_ID")
     if not (token and chat_id):
-        pytest.skip("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID not set")
+        pytest.skip("TELEGRAM_BOT_TOKEN and TELEGRAM_ADMIN_CHAT_ID not set")
     TelegramBotApi(token).send(int(chat_id), "GPUOps integration test", [[Button(label="OK", data="ok")]])
