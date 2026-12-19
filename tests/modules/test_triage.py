@@ -38,7 +38,7 @@ def report(
     return IncidentReport(
         incident_id=incident_id,
         node_id=node_id,
-        category="thermal",
+        category="thermal_throttling",
         severity="warning",
         symptoms=["GPU 0 at 91 C"],
         hypotheses=["fan curve too flat"],

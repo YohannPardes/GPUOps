@@ -139,7 +139,7 @@ def ingest_corpus(knowledge: KnowledgeBase, folder: Path) -> list[str]:
     its doc id and its first line as its title. Returns the doc ids."""
     ids = []
     for path in sorted(folder.glob("*.md")):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         kind = "policy" if path.stem.startswith("policy-") else "runbook"
         meta = DocMetadata(doc_id=path.stem, kind=kind, source="internal", title=text.splitlines()[0])
         knowledge.ingest(text.encode(), "text/plain", meta)

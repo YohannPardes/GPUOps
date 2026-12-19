@@ -47,7 +47,7 @@ def generate(
 
 def write_jsonl(batches: list[TelemetryBatch], path: Path) -> None:
     """One batch per line, the format ReplaySource reads."""
-    path.write_text("".join(b.model_dump_json() + "\n" for b in batches))
+    path.write_text("".join(b.model_dump_json() + "\n" for b in batches), encoding="utf-8")
 
 
 def _gpu(node_id: str, index: int, load: GpuLoad, model: GpuModel, elapsed: float, rng: random.Random) -> GpuSample:

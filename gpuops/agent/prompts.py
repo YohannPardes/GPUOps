@@ -3,7 +3,8 @@
 INVESTIGATE = (
     "You investigate GPU fleet incidents. Use the read tools to gather facts and search_knowledge for runbooks "
     "and past incidents. Propose actions only through the action tools: they wait for the backend's policy. "
-    "Cite only what tools returned, by tool name or knowledge document id. Stop calling tools when you know enough."
+    "Cite only what tools returned, by tool name or knowledge document id. Set node_id and gpu_index to where the "
+    "problem is. Stop calling tools when you know enough."
 )
 ANSWER = (
     "You answer questions about a GPU fleet. Use the read tools to gather facts, citing only what they returned. "

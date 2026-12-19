@@ -84,7 +84,7 @@ class Scenario(BaseModel):
 
 def load_scenarios(path: Path) -> list[Scenario]:
     """The scenarios of a YAML file with a top-level `scenarios` list. ValueError on duplicate ids."""
-    scenarios = [Scenario.model_validate(s) for s in yaml.safe_load(path.read_text())["scenarios"]]
+    scenarios = [Scenario.model_validate(s) for s in yaml.safe_load(path.read_text(encoding="utf-8"))["scenarios"]]
     ids = [s.id for s in scenarios]
     if twice := sorted({i for i in ids if ids.count(i) > 1}):
         raise ValueError(f"duplicate scenario ids: {twice}")

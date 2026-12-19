@@ -11,18 +11,17 @@ import re
 from abc import ABC, abstractmethod
 from datetime import timedelta
 from statistics import mean
-from typing import Any, get_args
+from typing import Any
 from uuid import uuid4
 
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from evaluation.case import EVERY_S, Case
-from evaluation.scenario import Category
 from gpuops.agent.agent import Agent
 from gpuops.agent.grounding import ground
 from gpuops.agent.loop import Trace, ask_structured
 from gpuops.domain.agent import AgentLimits
-from gpuops.domain.incidents import Evidence, Finding, IncidentReport
+from gpuops.domain.incidents import Evidence, Finding, IncidentCategory, IncidentReport
 from gpuops.domain.jobs import Job
 from gpuops.domain.monitoring import Condition, MonitoringRule, Severity
 from gpuops.llm.base import LlmProvider
@@ -36,11 +35,11 @@ TELEMETRY, JOB_LOG = "telemetry", "job_log"  # what B and C may cite, besides re
 MB_PER_GB = 1024
 
 PROMPT = (
-    "You diagnose GPU fleet incidents from the facts given. Pick the category from: {labels}. Set node_id and "
-    "gpu_index to where the problem is. Cite evidence only from these sources: '{telemetry}' (the telemetry "
-    "summary), '{job_log}' (the failed job's log) or the id of a knowledge document given to you. If the facts "
-    "don't establish a cause, set insufficient_evidence."
-).format(labels=", ".join(get_args(Category)), telemetry=TELEMETRY, job_log=JOB_LOG)
+    "You diagnose GPU fleet incidents from the facts given. Set node_id and gpu_index to where the problem is. "
+    f"Cite evidence only from these sources: '{TELEMETRY}' (the telemetry summary), '{JOB_LOG}' (the failed job's "
+    "log) or the id of a knowledge document given to you. If the facts don't establish a cause, set "
+    "insufficient_evidence."
+)
 
 
 class Diagnoser(ABC):
@@ -156,7 +155,7 @@ def _query(case: Case, telemetry: list[dict[str, Any]]) -> str:
     return " ".join([words, *sorted(reasons)])
 
 
-def _rules(case: Case) -> dict[str, tuple[MonitoringRule, Category]]:
+def _rules(case: Case) -> dict[str, tuple[MonitoringRule, IncidentCategory]]:
     """The rules A knows, most specific first, with the category each one points to."""
 
     def rule(rule_id: str, *conditions: Condition) -> MonitoringRule:
@@ -173,7 +172,7 @@ def _rules(case: Case) -> dict[str, tuple[MonitoringRule, Category]]:
         return Condition(metric=metric, op=op, threshold=threshold, for_s=for_s)
 
     throttled = cond("gpu_throttled", ">=", 1)
-    rules: list[tuple[MonitoringRule, Category]] = [
+    rules: list[tuple[MonitoringRule, IncidentCategory]] = [
         *((r, "node_offline") for r in builtin_rules(case.fleet.defaults)),
         (rule("gpu-hot-throttled", cond("gpu_temperature_c", ">=", 85), throttled), "thermal_throttling"),
         (rule("gpu-cool-throttled", cond("gpu_temperature_c", "<", 85), throttled), "power_throttling"),
@@ -200,7 +199,7 @@ def _severity(case: Case) -> Severity:
 
 
 def _found(
-    category: Category, node_id: str | None, gpu_index: int | None, severity: Severity, source: str, seen: str
+    category: IncidentCategory, node_id: str | None, gpu_index: int | None, severity: Severity, source: str, seen: str
 ) -> Finding:
     return Finding(
         node_id=node_id,
@@ -221,7 +220,7 @@ def _nothing(node_id: str | None, gpu_index: int | None, severity: Severity) -> 
     return Finding(
         node_id=node_id,
         gpu_index=gpu_index,
-        category="insufficient_evidence",
+        category="unknown",
         severity=severity,
         symptoms=[],
         hypotheses=[],
