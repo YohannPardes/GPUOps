@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from gpuops.api.schemas import QuestionRequest
 from gpuops.api.services import Svc
-from gpuops.domain.incidents import Answer, IncidentReport
+from gpuops.domain.incidents import Answer, Correction, IncidentReport, Lesson
 
 router = APIRouter(prefix="/api", tags=["incidents"])
 
@@ -22,6 +22,16 @@ def get_incident(incident_id: str, services: Svc) -> IncidentReport:
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no incident {incident_id}")
     return report
+
+
+@router.post("/incidents/{incident_id}/correction")
+def correct_incident(incident_id: str, correction: Correction, services: Svc) -> Lesson:
+    """Say what an incident really was. The agent writes a lesson about its mistake, which later investigations
+    find in the knowledge base. 404 if unknown, 503 if the agent is unavailable."""
+    lesson = services.desk.correct(incident_id, correction)
+    if lesson is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no incident {incident_id}")
+    return lesson
 
 
 @router.post("/questions")

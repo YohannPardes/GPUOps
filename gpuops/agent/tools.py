@@ -114,7 +114,8 @@ def read_tools(backend: Backend, trace: Trace) -> list[BaseTool]:
 
     @tool
     def search_knowledge(query: str, kind: DocKind | None = None) -> str:
-        """Runbooks, documentation and policies relevant to the query; kind="incident" searches past incidents."""
+        """Runbooks, documentation and policies relevant to the query; kind="incident" searches past incidents and
+        kind="lesson" the lessons written about past mistakes."""
         hits = backend.knowledge.search(query, filters={"kind": kind} if kind else None)
         trace.docs_retrieved.update(h.chunk.metadata.doc_id for h in hits)
         return _json([_hit(h) for h in hits])

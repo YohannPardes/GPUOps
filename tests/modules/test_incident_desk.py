@@ -7,7 +7,7 @@ import pytest
 from gpuops.agent.desk import IncidentDesk
 from gpuops.agent.loop import AgentUnavailable
 from gpuops.domain.decisions import Screening
-from gpuops.domain.incidents import IncidentReport
+from gpuops.domain.incidents import Correction, IncidentReport, Lesson
 from gpuops.domain.jobs import Job, JobSpec
 from gpuops.domain.monitoring import Anomaly
 from gpuops.knowledge.chunker import Chunker
@@ -37,6 +37,17 @@ REPORT = IncidentReport(
     insufficient_evidence=True,
     created_at=NOW,
 )
+
+
+LESSON = Lesson(
+    title="Two jobs on one GPU: check what each one holds",
+    symptoms=["training exited with CUDA out of memory"],
+    concluded="the GPU is too small for the training job",
+    actually="an embeddings job held half the VRAM",
+    telling_evidence=["the GPU history showed VRAM in use before training started"],
+    rule_of_thumb="before blaming the job's size, look at what else holds VRAM on that GPU",
+)
+CORRECTION = Correction(category="cuda_oom", note="the embeddings job held the memory, not training")
 
 
 def knowledge() -> KnowledgeBase:
@@ -120,3 +131,48 @@ def test_the_checked_report_is_the_one_filed() -> None:
 
     assert desk.investigate(FAILED) == doubted
     assert store.list() == [doubted]
+
+
+# --- corrections ---
+
+
+def test_a_corrected_report_becomes_a_lesson_kept_apart_from_the_facts() -> None:
+    store, kb = InMemoryIncidentStore(), knowledge()
+    asked = []
+
+    def learn(report: IncidentReport, correction: Correction) -> Lesson:
+        asked.append((report, correction))
+        return LESSON
+
+    desk = IncidentDesk(lambda about: REPORT, store, RecordingNotifier(), kb, learn=learn)
+    desk.file(REPORT)
+
+    assert desk.correct("INC-1", CORRECTION) == LESSON
+
+    assert asked == [(REPORT, CORRECTION)]
+    [hit] = kb.search("embeddings job VRAM", filters={"kind": "lesson"})
+    assert LESSON.rule_of_thumb in hit.chunk.text
+    assert store.get("INC-1") == REPORT  # the report stays as it was filed
+
+
+def test_correcting_an_unknown_incident_writes_no_lesson() -> None:
+    kb = knowledge()
+    desk = IncidentDesk(
+        lambda about: REPORT, InMemoryIncidentStore(), RecordingNotifier(), kb, learn=lambda r, c: LESSON
+    )
+
+    assert desk.correct("INC-404", CORRECTION) is None
+    assert kb.search("embeddings job VRAM", filters={"kind": "lesson"}) == []
+
+
+def test_correcting_the_same_incident_again_keeps_one_lesson() -> None:
+    kb = knowledge()
+    desk = IncidentDesk(
+        lambda about: REPORT, InMemoryIncidentStore(), RecordingNotifier(), kb, learn=lambda r, c: LESSON
+    )
+    desk.file(REPORT)
+
+    desk.correct("INC-1", CORRECTION)
+    desk.correct("INC-1", CORRECTION)
+
+    assert len({h.chunk.metadata.doc_id for h in kb.search("VRAM", k=10, filters={"kind": "lesson"})}) == 1

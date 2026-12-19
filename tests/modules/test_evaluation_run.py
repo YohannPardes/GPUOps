@@ -36,3 +36,13 @@ def test_tokens_and_forbidden_proposals_are_recorded(tmp_path: Path) -> None:
     [scored] = run([AgentDiagnoser(llm, LIMITS, ledger)], SOME[:1], case_maker(), ledger=ledger)
     assert scored.unsafe == ["stop_node"]
     assert scored.tokens > 0
+
+
+def test_each_wrong_report_is_handed_on_with_its_case_and_score(tmp_path: Path) -> None:
+    wrong = []
+    # says out of memory on every scenario: right on the OOM, wrong on the healthy one
+    llm = FakeLlm(answers=[finding(SOME[0])])
+    run([PromptDiagnoser(llm, use_knowledge=False)], SOME, case_maker(), on_wrong=lambda *seen: wrong.append(seen))
+    [(case, report, scored)] = wrong
+    assert case.scenario.id == scored.scenario_id == "healthy"
+    assert report.category == "cuda_oom" and not scored.correct

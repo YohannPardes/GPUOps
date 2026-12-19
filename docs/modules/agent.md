@@ -83,7 +83,7 @@ It checks where each piece of evidence came from, not what the evidence says.
   - `get_job_logs` (`tail` from 1 to 500)
   - `get_job_profile`
   - `estimate_job_resources`
-  - `search_knowledge` (`kind="incident"` searches past incidents)
+  - `search_knowledge` (`kind="incident"` searches past incidents, `kind="lesson"` the lessons written about past mistakes)
   - `get_cloud_offers` (cheapest first)
 
   Arguments out of range are refused.
@@ -95,6 +95,7 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 - `investigate(about)` runs the agent's investigation and files the report. It returns None, logs the error and files nothing when the agent raises `AgentUnavailable`.
 - `file(report)` saves the report in the `IncidentStore`, sends the administrator one notification with its category, node and probable cause, and ingests it into the knowledge base as `kind="incident"`, so later investigations find it with `search_knowledge`. A failed notification or ingest is logged, and the report stays stored.
+- `correct(incident_id, Correction)` is what a person says an incident really was (`POST /api/incidents/{id}/correction`, body `{"category": ..., "note": ...}`). The agent writes a `Lesson` about its mistake with `Agent.learn(report, correction)`, one structured call: symptoms, what it concluded, what was actually true, the evidence that should have told them apart, and a rule of thumb, kept general (no node, job or id). The lesson is ingested as `kind="lesson"`, doc id `lesson-<incident id>`, source `gpuops-agent`, apart from the factual documents; a new correction replaces it. The report itself stays as filed. 404 for an unknown incident, 503 when the agent is unavailable, 422 when the model gives no valid lesson.
 
 ## LLM providers (`gpuops/llm`)
 

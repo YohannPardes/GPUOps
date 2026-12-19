@@ -8,13 +8,15 @@ from typing import Any
 import pytest
 
 from evaluation.case import Case
+from evaluation.case import case_maker as make_cases
 from evaluation.diagnosers import AgentDiagnoser, Diagnoser, PromptDiagnoser, RulesDiagnoser
 from evaluation.scenario import Scenario
 from evaluation.scoring import normalize
 from gpuops.domain.agent import AgentLimits, Budget
 from gpuops.domain.incidents import CATEGORY_MEANINGS
+from gpuops.domain.knowledge import DocMetadata
 from tests.fakes import FakeLlm
-from tests.modules.evaluation_world import FLEET, SCENARIOS, case_maker
+from tests.modules.evaluation_world import FLEET, SCENARIOS, case_maker, corpus
 
 BUDGET = Budget(max_tool_calls=4, timeout_s=60, max_tokens=100_000)
 LIMITS = AgentLimits(
@@ -177,3 +179,20 @@ def test_every_llm_configuration_is_told_each_category_and_its_meaning(
     for category, meaning in CATEGORY_MEANINGS.items():
         assert category in told
         assert meaning in told
+
+
+def test_the_rag_configuration_also_sees_the_lessons_it_wrote(tmp_path: Path) -> None:
+    knowledge = corpus()
+    lesson = (
+        "Lesson: a GPU warm under load is healthy\n\nNext time: without a throttle reason, say insufficient evidence"
+    )
+    meta = DocMetadata(doc_id="lesson-warm", kind="lesson", source="gpuops-agent", title="a warm GPU is healthy")
+    knowledge.ingest(lesson.encode(), "text/plain", meta)
+    llm = FakeLlm(answers=[finding(SCENARIOS["oom-workstation"], knowledge_sources=["lesson-warm"])])
+
+    report = PromptDiagnoser(llm, use_knowledge=True).diagnose(
+        make_cases(FLEET, knowledge, tmp_path)(SCENARIOS["oom-workstation"])
+    )
+
+    assert report.knowledge_sources == ["lesson-warm"]
+    assert "without a throttle reason" in " ".join(str(m.content) for m in llm.last_prompt)

@@ -84,3 +84,34 @@ class Answer(Grounded):
 
     answer: str
     related_incident_id: str | None = None
+
+
+class Correction(BaseModel):
+    """What a person says an incident really was, after the agent got it wrong."""
+
+    category: IncidentCategory = Field(description=CATEGORY_HELP)
+    note: str = ""  # what was really going on, in the person's words
+
+
+class Lesson(BaseModel):
+    """A note the agent writes about one of its own mistakes, so later investigations can find it."""
+
+    title: str
+    symptoms: list[str]  # what was seen
+    concluded: str  # what the agent concluded
+    actually: str  # what was really true
+    telling_evidence: list[str]  # what should have told the two apart
+    rule_of_thumb: str  # what to do next time, general enough for other nodes and jobs
+
+    def text(self) -> str:
+        """The lesson as plain text for the knowledge base, its title on the first line."""
+        return "\n\n".join(
+            [
+                f"Lesson: {self.title}",
+                "Symptoms: " + "; ".join(self.symptoms),
+                f"I concluded: {self.concluded}",
+                f"It actually was: {self.actually}",
+                "What tells them apart: " + "; ".join(self.telling_evidence),
+                f"Next time: {self.rule_of_thumb}",
+            ]
+        )

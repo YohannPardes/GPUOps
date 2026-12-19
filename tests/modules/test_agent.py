@@ -8,7 +8,7 @@ import pytest
 
 from gpuops.agent.agent import Agent, AgentUnavailable, DraftRefused
 from gpuops.domain.agent import AgentLimits, Budget
-from gpuops.domain.incidents import IncidentCategory
+from gpuops.domain.incidents import Correction, IncidentCategory, IncidentReport
 from gpuops.domain.monitoring import Anomaly
 from gpuops.llm.metering import TokenLedger
 from tests.fakes import FakeClock, FakeLlm
@@ -69,6 +69,15 @@ RULE = {
     "severity": "warning",
     "action": "notify",
 }
+LESSON: dict[str, Any] = {
+    "title": "A short spike under the thresholds is not a fault",
+    "symptoms": ["GPU at 60 C for a minute while a job ran"],
+    "concluded": "thermal throttling",
+    "actually": "a healthy GPU warming up under load",
+    "telling_evidence": ["no throttle reason was ever reported"],
+    "rule_of_thumb": "without a throttle reason, a warm GPU is not throttling",
+}
+HEALTHY = Correction(category="unknown", note="nothing was wrong: the GPU was warming up under a normal load")
 JOB = {"name": "wav2vec2", "command": ["python", "train.py"], "estimated_vram_gb": 22, "importance": 3}
 
 
@@ -260,6 +269,48 @@ def test_a_draft_the_model_cannot_give_is_refused() -> None:
         agent.draft_rule("anything")
 
 
+# --- lessons ---
+
+
+def wrong_report() -> IncidentReport:
+    return IncidentReport.model_validate(REPORT | {"category": "thermal_throttling", "incident_id": "INC-1"})
+
+
+def test_a_lesson_is_written_about_a_corrected_report() -> None:
+    llm = FakeLlm(answers=[LESSON])
+    agent, proposals = make_agent(llm)
+
+    lesson = agent.learn(wrong_report(), HEALTHY)
+
+    assert lesson.rule_of_thumb == LESSON["rule_of_thumb"]
+    said = " ".join(str(m.content) for m in llm.last_prompt)
+    assert HEALTHY.note in said and "thermal_throttling" in said  # the model sees what it said and what was true
+    assert proposals.filed == []  # writing a lesson acts on nothing
+
+
+def test_a_lesson_the_model_cannot_give_is_refused() -> None:
+    agent, _ = make_agent(FakeLlm(answers=[]))
+
+    with pytest.raises(DraftRefused):
+        agent.learn(wrong_report(), HEALTHY)
+
+
+def test_past_the_daily_cap_no_lesson_is_written() -> None:
+    llm = FakeLlm(answers=[LESSON])
+    agent, _ = make_agent(llm, spent_ledger())
+
+    with pytest.raises(AgentUnavailable):
+        agent.learn(wrong_report(), HEALTHY)
+    assert llm.calls == 0
+
+
+def test_a_lesson_reads_as_text_with_its_title_first() -> None:
+    text = make_agent(FakeLlm(answers=[LESSON]))[0].learn(wrong_report(), HEALTHY).text()
+
+    assert text.splitlines()[0].endswith(LESSON["title"])
+    assert all(part in text for part in (LESSON["actually"], LESSON["rule_of_thumb"], *LESSON["telling_evidence"]))
+
+
 # --- an unreachable LLM ---
 
 
@@ -270,11 +321,12 @@ def test_a_draft_the_model_cannot_give_is_refused() -> None:
         lambda a: a.answer("Why is my training slow?"),
         lambda a: a.draft_rule("anything"),
         lambda a: a.draft_job("anything"),
+        lambda a: a.learn(wrong_report(), HEALTHY),
     ],
-    ids=["investigate", "answer", "draft_rule", "draft_job"],
+    ids=["investigate", "answer", "draft_rule", "draft_job", "learn"],
 )
 def test_an_unreachable_llm_makes_the_agent_unavailable(ability: Any) -> None:
-    agent, _ = make_agent(FakeLlm(answers=[REPORT, RULE, JOB], down=True))
+    agent, _ = make_agent(FakeLlm(answers=[REPORT, RULE, JOB, LESSON], down=True))
 
     with pytest.raises(AgentUnavailable):
         ability(agent)

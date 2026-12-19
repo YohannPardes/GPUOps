@@ -1,5 +1,6 @@
 """The agent's four abilities. It recommends; the backend checks its claims and decides what may happen."""
 
+import json
 from uuid import uuid4
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -10,7 +11,7 @@ from gpuops.agent.grounding import ground
 from gpuops.agent.loop import AgentUnavailable, ToolLoop, Trace, ask_structured
 from gpuops.agent.tools import Backend, action_tools, read_tools
 from gpuops.domain.agent import AgentLimits
-from gpuops.domain.incidents import Answer, Finding, IncidentReport
+from gpuops.domain.incidents import Answer, Correction, Finding, IncidentReport, Lesson
 from gpuops.domain.jobs import Job, JobSpec
 from gpuops.domain.monitoring import Anomaly, RuleDraft, Severity
 from gpuops.llm.base import LlmProvider
@@ -99,6 +100,13 @@ class Agent:
         """One structured call. DraftRefused if it doesn't validate; AgentUnavailable past the daily cap or if the
         LLM provider fails."""
         return self._draft(JobSpec, prompts.DRAFT_JOB, text)
+
+    def learn(self, report: IncidentReport, correction: Correction) -> Lesson:
+        """One structured call: the model writes a lesson about the report it got wrong, from the report and the
+        correction alone. DraftRefused if it gives no valid lesson; AgentUnavailable past the daily cap or if the
+        LLM provider fails."""
+        told = {"your_report": report.model_dump(mode="json"), "what_was_true": correction.model_dump()}
+        return self._draft(Lesson, prompts.LEARN, json.dumps(told))
 
     def _draft[D: BaseModel](self, schema: type[D], instructions: str, text: str) -> D:
         if self._ledger.exhausted():

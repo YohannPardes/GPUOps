@@ -4,7 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-DocKind = Literal["documentation", "runbook", "policy", "profile", "incident"]
+# "lesson": a note the agent wrote about one of its own mistakes, kept apart from the factual kinds
+DocKind = Literal["documentation", "runbook", "policy", "profile", "incident", "lesson"]
 
 
 class DocMetadata(BaseModel):

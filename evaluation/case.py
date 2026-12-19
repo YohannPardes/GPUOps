@@ -14,7 +14,7 @@ from gpuops.agent.tools import Backend
 from gpuops.domain.actions import Action, ActionProposal
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.jobs import Job, JobSpec, Placement, SchedulingConfig
-from gpuops.domain.knowledge import DocMetadata
+from gpuops.domain.knowledge import DocKind, DocMetadata
 from gpuops.domain.monitoring import Anomaly
 from gpuops.fleet.cloud.burst import CloudBurst
 from gpuops.fleet.cloud.simulated import SimulatedProvider
@@ -134,14 +134,15 @@ def _trigger(scenario: Scenario, jobs: SqliteJobStore) -> Anomaly | Job:
     return job
 
 
-def ingest_corpus(knowledge: KnowledgeBase, folder: Path) -> list[str]:
-    """Ingests every .md file of `folder` as a runbook (or a policy, for files named policy-*), the file's stem as
-    its doc id and its first line as its title. Returns the doc ids."""
+def ingest_corpus(knowledge: KnowledgeBase, folder: Path, kind: DocKind | None = None) -> list[str]:
+    """Ingests every .md file of `folder` as a runbook (or a policy, for files named policy-*), or all as `kind`
+    when given, the file's stem as its doc id and its first line as its title. Returns the doc ids."""
     ids = []
     for path in sorted(folder.glob("*.md")):
         text = path.read_text(encoding="utf-8")
-        kind = "policy" if path.stem.startswith("policy-") else "runbook"
-        meta = DocMetadata(doc_id=path.stem, kind=kind, source="internal", title=text.splitlines()[0])
+        doc_kind = kind or ("policy" if path.stem.startswith("policy-") else "runbook")
+        source = "gpuops-agent" if doc_kind == "lesson" else "internal"  # lessons are LLM-made, not facts
+        meta = DocMetadata(doc_id=path.stem, kind=doc_kind, source=source, title=text.splitlines()[0])
         knowledge.ingest(text.encode(), "text/plain", meta)
         ids.append(path.stem)
     return ids
