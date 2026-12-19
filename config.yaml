@@ -1,0 +1,41 @@
+# How the control plane runs. Hardware is in fleet.yaml; secrets are in the environment (see .env.example).
+# Relative paths are read next to this file.
+
+fleet_file: fleet.yaml
+database: var/gpuops.db        # SQLite; its folder is created at start
+
+server:
+  host: 0.0.0.0
+  port: 8000
+  tick_interval_s: 5           # one cycle: monitoring, investigations, approved actions, placement
+
+agent:                         # the most one run may spend; a run that hits a limit concludes from what it has
+  incident:                    # investigations, by the anomaly's severity
+    info:     {max_tool_calls: 4,  timeout_s: 60,  max_tokens: 20000}
+    warning:  {max_tool_calls: 8,  timeout_s: 120, max_tokens: 50000}
+    critical: {max_tool_calls: 12, timeout_s: 180, max_tokens: 100000}
+  question: {max_tool_calls: 6, timeout_s: 90, max_tokens: 40000}  # the chat bot's HTTP timeout must exceed this
+  drafting: {max_tool_calls: 4, timeout_s: 60, max_tokens: 20000}  # rules and jobs from plain language
+  stall_after_calls: 3         # stop after this many calls in a row that add no new evidence
+  daily_tokens: 2000000        # across every run
+
+scheduling:                    # when a job of importance 1-4 spares a running lower one instead of stopping it
+  spare_if_progress_at_least: 0.8
+  spare_if_remaining_under_minutes: 60
+  resume_protection_minutes: 10
+
+decisions:                     # answerers to try in order for each need: rules, jev, llm, ollama
+  fast:    [jev, llm, ollama]
+  cheap:   [ollama, jev, llm]
+  quality: [llm, ollama, rules]
+  complex: [ollama, llm, rules]
+  routing: [rules, jev, llm]
+
+knowledge:
+  # Any OpenAI-compatible /embeddings API. For Ollama on the GPU PC: http://<pc>:11434/v1, nomic-embed-text, 768.
+  embeddings_url: https://api.openai.com/v1
+  embeddings_model: text-embedding-3-small
+  dimension: 1536              # must match the model; changing it needs a new collection
+  qdrant_url: http://localhost:6333
+  collection: gpuops
+  docling: false               # true reads PDF and DOCX; needs `uv sync --group docling`
