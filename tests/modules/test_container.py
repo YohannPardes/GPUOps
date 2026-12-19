@@ -14,7 +14,7 @@ from tests.modules.test_config import valid
 
 ROOT = Path(__file__).parents[2]
 FLEET = load_fleet(ROOT / "fleet.yaml")
-ENV = {"LLM_PROVIDER": "hosted", "LLM_MODEL": "some-model", "LLM_API_KEY": "sk-test"}
+ENV = {"ANTHROPIC_API_KEY": "sk-ant-test"}
 DIM = 8
 
 
@@ -47,9 +47,9 @@ def test_without_ntfy_notifications_go_nowhere_without_failing() -> None:
     deps.notifier.notify(Notification(severity="critical", title="GPU hot", text="91 C"))
 
 
-def test_a_missing_llm_setting_is_refused() -> None:
-    with pytest.raises(KeyError):
-        build_dependencies(config(), FLEET, {"LLM_PROVIDER": "hosted"})
+def test_without_any_llm_it_refuses_to_start() -> None:
+    with pytest.raises(ValueError):
+        build_dependencies(config(), FLEET, {})
 
 
 @pytest.mark.integration  # loads Docling and its models: uv sync --group docling

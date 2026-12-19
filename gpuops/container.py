@@ -55,7 +55,10 @@ from gpuops.knowledge.knowledge_base import KnowledgeBase
 from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
 from gpuops.knowledge.qdrant_store import QdrantVectorStore
 from gpuops.knowledge.vector_store import VectorStore
+from gpuops.llm.anthropic import DEFAULT_MODEL as ANTHROPIC_MODEL
+from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.fallback import FallbackLlm
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 from gpuops.llm.ollama import OllamaProvider
 from gpuops.llm.openai_compat import OpenAICompatProvider
@@ -264,11 +267,18 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
 
 
 def llm_from_env(env: Mapping[str, str]) -> LlmProvider:
-    """LLM_PROVIDER picks the chat model: "ollama" (OLLAMA_URL, OLLAMA_MODEL) or "hosted" (LLM_MODEL, LLM_API_KEY,
-    optional LLM_BASE_URL for any OpenAI-compatible API). Hosted is the default. ValueError for anything else."""
-    provider = env.get("LLM_PROVIDER", "hosted")
-    if provider == "ollama":
-        return OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"])
-    if provider == "hosted":
-        return OpenAICompatProvider(env["LLM_MODEL"], env["LLM_API_KEY"], env.get("LLM_BASE_URL"))
-    raise ValueError(f"LLM_PROVIDER must be 'ollama' or 'hosted', not {provider!r}")
+    """Every LLM the environment configures, tried in this order for each call: Claude (ANTHROPIC_API_KEY, optional
+    ANTHROPIC_MODEL), any OpenAI-compatible API (LLM_MODEL, LLM_API_KEY, optional LLM_BASE_URL), then Ollama
+    (OLLAMA_URL, OLLAMA_MODEL). ValueError when none is configured."""
+    llms: list[LlmProvider] = []
+    if key := env.get("ANTHROPIC_API_KEY"):
+        llms.append(AnthropicProvider(key, env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL))
+    if env.get("LLM_MODEL") and env.get("LLM_API_KEY"):
+        llms.append(OpenAICompatProvider(env["LLM_MODEL"], env["LLM_API_KEY"], env.get("LLM_BASE_URL") or None))
+    if env.get("OLLAMA_URL") and env.get("OLLAMA_MODEL"):
+        llms.append(OllamaProvider(env["OLLAMA_URL"], env["OLLAMA_MODEL"]))
+    if not llms:
+        raise ValueError(
+            "no LLM configured: set ANTHROPIC_API_KEY, LLM_MODEL and LLM_API_KEY, or OLLAMA_URL and OLLAMA_MODEL"
+        )
+    return llms[0] if len(llms) == 1 else FallbackLlm(llms)
