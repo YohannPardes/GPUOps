@@ -83,7 +83,10 @@ bot. Ctrl+C or `docker compose stop` stops the API, then lets the current tick f
 uv run --env-file .env python -m gpuops.ingest docs/runbooks --config config.yaml
 ```
 
-Incident reports are added to the knowledge base on their own as they are filed.
+With Compose: `docker compose run --rm -v ./docs/runbooks:/docs:ro gpuops python -m gpuops.ingest /docs`. It reads
+`.md` and `.txt` as text, and `.pdf` and `.docx` when `knowledge.docling` is true. Files named `policy-*` become
+policies, `profile-*` profiles, and the rest runbooks (`--kind`). Re-running replaces each document. Run it once
+before the first investigation; incident reports are added to the knowledge base on their own as they are filed.
 
 **Node agent**, on each GPU machine listed in `fleet.yaml`, natively (it needs the GPU driver):
 

@@ -184,8 +184,8 @@ document ─► converter ─► elements (headings, paragraphs, tables, code) �
 question ─────────────────────────────────────────────────────────────────────────► embedder ─► Qdrant ─► top hits
 ```
 
-- **Sources:** runbooks and policies, loaded with `python -m gpuops.ingest <dir> --config config.yaml`, and every
-  incident report the desk files, added as `kind="incident"` so later investigations find similar past incidents.
+- **Sources:** the runbooks and policies in `docs/runbooks/` (or any folder), loaded with
+  `python -m gpuops.ingest <dir> --config config.yaml`, and every incident report the desk files, added as `kind="incident"` so later investigations find similar past incidents.
 - **Converters:** plain text by default, or Docling for PDF, DOCX, Markdown and HTML (`knowledge.docling: true`),
   run in a worker process so a heavy conversion can't stall the control plane.
 - **Chunking:** up to 1,500 characters per chunk, each under its heading path, so a hit carries its section.
