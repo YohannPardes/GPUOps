@@ -150,7 +150,7 @@ It checks where each piece of evidence came from, not what the evidence says.
 | `stall_after_calls` | how many stale calls stop a run (default 3) |
 | `daily_tokens` | the daily token cap |
 
-A `Budget` has `max_tool_calls`, `timeout_s` and `max_tokens`. No config.yaml is checked in yet. The e2e tests build their limits in `tests/e2e/conftest.py`.
+A `Budget` has `max_tool_calls`, `timeout_s` and `max_tokens`. `config.yaml` at the repository root holds the production values, loaded by `gpuops/config.py`. The e2e tests build their own limits in `tests/e2e/conftest.py`.
 
 ## Testing
 
