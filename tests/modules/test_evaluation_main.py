@@ -36,6 +36,14 @@ def test_the_results_name_the_llms_the_environment_configures(tmp_path: Path) ->
     assert "claude-x" not in header  # no ANTHROPIC_API_KEY: Claude isn't used
 
 
+def test_the_results_name_the_subscription_llm_first(tmp_path: Path) -> None:
+    # No such command: the call fails at once, and the run still writes its results.
+    env = {"CLAUDE_CODE_MODEL": "sonnet", "CLAUDE_CODE_COMMAND": "no-such-claude-cli"}
+    main(["--configs", "B", "--scenarios", "healthy", "--out", str(tmp_path)], env=env)
+    header = (tmp_path / "results.md").read_text().splitlines()[2]
+    assert "LLM: claude-code sonnet" in header
+
+
 def test_the_results_are_utf8_whatever_the_platform_encoding(tmp_path: Path) -> None:
     # Windows writes text in its code page by default; an ASCII locale stands in for it here.
     run = f"""
