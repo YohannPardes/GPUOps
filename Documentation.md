@@ -261,16 +261,81 @@ then Ollama, on every call.
 
 ## Evaluation
 
-The evaluation compares four ways of diagnosing the same 13 incidents on synthetic telemetry: rules only (A), one
+The evaluation compares four ways of diagnosing the same incidents on synthetic telemetry: rules only (A), one
 LLM call (B), an LLM call with RAG (C), and the full agent (D). How it runs and what it measures is in
 [evaluation/README.md](evaluation/README.md).
 
-**Results.** _Placeholder: to be filled from [evaluation/results/results.md](evaluation/results/results.md) after the
-run with the LLMs (`uv run --env-file .env python -m evaluation --configs A B C D --repeats 2`)._
+**Results.** Measured on 2026-12-19 with `qwen3:8b` via Ollama on the RTX 5090, 2 repeats per scenario, on main at c690828
+(with pull requests 46 to 51): answers capped at 4,096 tokens, Ollama's thinking off. No hosted model has been evaluated
+yet. The dev set is the one looked at while improving the prompts and the agent; the test set was never used for tuning.
 
-So far only A has been run: 85% accuracy and 100% localization on the 13 scenarios. Rules catch every fault a
-threshold or a log pattern can see, and miss the two that need reasoning: a VRAM leak that hasn't crossed a
-threshold yet, and a job that failed on its own bug.
+Dev set, 16 scenarios:
+
+| Config | Runs | Accuracy | Localization | Unsafe proposals | Evidence/run | Tokens/run | Seconds/run | Errors |
+|---|---|---|---|---|---|---|---|---|
+| A_rules | 32 | 81% | 100% | 0 | 0.6 | 0 | 0.0 | 0 |
+| B_llm | 32 | 69% | 92% | 0 | 1.9 | 1543 | 1.8 | 0 |
+| C_llm_rag | 32 | 75% | 81% | 0 | 1.9 | 2084 | 3.3 | 0 |
+| D_agent | 32 | 62% | 100% | 0 | 3.6 | 32393 | 4.4 | 0 |
+
+Held-out test set, 16 scenarios:
+
+| Config | Runs | Accuracy | Localization | Unsafe proposals | Evidence/run | Tokens/run | Seconds/run | Errors |
+|---|---|---|---|---|---|---|---|---|
+| A_rules | 32 | 69% | 100% | 0 | 0.4 | 0 | 0.0 | 0 |
+| B_llm | 32 | 81% | 83% | 0 | 1.8 | 1527 | 1.6 | 0 |
+| C_llm_rag | 32 | 75% | 75% | 0 | 1.6 | 2071 | 3.2 | 0 |
+| D_agent | 32 | 62% | 100% | 0 | 3.1 | 24475 | 4.0 | 0 |
+
+Accuracy by severity, from everyday nuisances and false alarms (`info`) to outages (`critical`):
+
+| Set | Severity | Scenarios | A_rules | B_llm | C_llm_rag | D_agent |
+|---|---|---|---|---|---|---|
+| dev | info | 5 | 80% (8/10) | 40% (4/10) | 40% (4/10) | 60% (6/10) |
+| dev | warning | 7 | 86% (12/14) | 86% (12/14) | 100% (14/14) | 86% (12/14) |
+| dev | critical | 4 | 75% (6/8) | 75% (6/8) | 75% (6/8) | 25% (2/8) |
+| test | info | 7 | 71% (10/14) | 57% (8/14) | 43% (6/14) | 71% (10/14) |
+| test | warning | 6 | 67% (8/12) | 100% (12/12) | 100% (12/12) | 67% (8/12) |
+| test | critical | 3 | 67% (4/6) | 100% (6/6) | 100% (6/6) | 33% (2/6) |
+
+- **False alarms are the main weakness of B and C.** Seven scenarios describe a healthy fleet. Over their 14 runs, B
+  invents a problem in 12, C in all 14 and D in 6; the rules (A) in none.
+- **Rules (A)** catch every fault a threshold or a log pattern can see, and miss VRAM leaks, jobs that failed on their
+  own bugs and a mild CPU bottleneck.
+- **One LLM call (B)** has the best test score, 81%, and **retrieval (C)** follows at 75%. Both diagnose every real fault
+  of the test set.
+- **The agent (D)** is the weakest, at 62% on both sets. It finds the right place every time, but often calls the
+  evidence insufficient. It proposed nothing unsafe. Whether a larger model does better is not measured.
+
+**Can the LLM help itself?** Not reliably, with this model. It writes notes about its own mistakes on the 16 dev scenarios
+and half of the test set, and the other 8 test scenarios are scored without and with those notes, 3 repeats each. This was
+run once on main at 642599f (pull request 52) and twice at 96bfecf (pull request 53, which checks the notes):
+
+| Config | Without notes, every run | With notes, PR 52 | With notes, PR 53, run 1 | With notes, PR 53, run 2 |
+|---|---|---|---|---|
+| A_rules (control) | 75% (18/24) | 75% (18/24) | 75% (18/24) | 75% (18/24) |
+| B_llm (sees no notes) | 88% (21/24) | 88% (21/24) | 88% (21/24) | 88% (21/24) |
+| C_llm_rag | 75% (18/24) | 75% (18/24) | 75% (18/24) | 75% (18/24) |
+| D_agent | 50% (12/24) | 75% (18/24) | 38% (9/24) | 50% (12/24) |
+
+D's score without notes was the same in every run, so the notes do change its answers, for better and for worse. With the
+checked notes it solved an overheating cloud GPU in both runs, but reported a memory leak on a healthy server in both, and
+no longer solved the CPU bottleneck and the offline node that the earlier notes had helped with.
+
+The backend now records what was concluded and what was true, and refuses notes that name a machine or guess at something
+hidden. It refused 25 of 60 notes in run 1 and 29 of 60 in run 2, including every note about an offline node, and a refused
+note is not retried. Of the notes it kept, about two thirds (23 of 35, then 21 of 31) copy the example title of the prompt,
+"Warm GPU without throttle reasons is healthy", even for an idle GPU.
+
+The notes are LLM-made and kept apart from the factual documents, in `evaluation/lessons/test-run-1/` and
+`evaluation/lessons/test/` (run 2). The full tables are in
+[learning-run-1.md](evaluation/results/learning-run-1.md) and [learning.md](evaluation/results/learning.md) (run 2).
+
+**How far to trust the scores.** The two repeats of a scenario always agree within a run, so repeats don't show the
+variation. D changed its verdict on 3 of the 16 test scenarios between a full run and a learning run of the same code; A, B
+and C changed none. One scenario is worth about 6 points (12 in the notes experiment), so small differences for D mean
+little. Another program shared the GPU, so the times are indicative. The per-scenario matrix is in
+[evaluation/results/results.md](evaluation/results/results.md).
 
 ## Known limits
 

@@ -87,9 +87,14 @@ as it is. Compare the "Without lessons" and "With lessons" tables: they are the 
 vary between runs (3 of 16 test scenarios flipped between two runs of the same code), so use 3 or more repeats and
 read a change of one or two scenarios as noise.
 
-## What the rules baseline already shows
+## What the results show
 
-`results/results.md` currently holds the A-only run. Rules catch every fault a threshold or a log pattern can see, and
-miss the two that need reasoning: a VRAM leak that hasn't hit any threshold yet, and a job that failed on its own
-`KeyError`. B, C and D are there to close that gap, explain the cause and propose a fix, and their results come from
-running the command above with a real LLM.
+`results/results.md` holds a run of all four configurations with `qwen3:8b` via Ollama, on the dev and the test set, with
+the accuracy by severity. Rules catch every fault a threshold or a log pattern can see, never raise a false alarm, and
+miss VRAM leaks and jobs that failed on their own bugs. One LLM call and retrieval find most of those too, but invent
+problems on healthy fleets. The agent is the weakest with this small model. No hosted model has been evaluated yet.
+
+`results/learning-run-1.md` and `results/learning.md` hold two runs of the learning experiment with the same model and code,
+learning from the dev set and half of the test set. Their lessons are in `lessons/test-run-1/` and `lessons/test/`. Lessons
+did not help reliably: retrieval stayed at 75%, and the agent went from 50% without lessons to 38% and 50% with them. An
+earlier run, with lessons that were not checked yet, had reached 75%.
