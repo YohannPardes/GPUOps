@@ -68,6 +68,7 @@ from gpuops.knowledge.vector_store import VectorStore
 from gpuops.llm.anthropic import DEFAULT_MODEL as ANTHROPIC_MODEL
 from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.claude_code import ClaudeCodeProvider
 from gpuops.llm.fallback import FallbackLlm
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 from gpuops.llm.ollama import OllamaProvider
@@ -381,10 +382,14 @@ def telemetry_source(node: NodeConfig, clock: Callable[[], datetime]) -> Telemet
 
 
 def llm_from_env(env: Mapping[str, str], llm: LlmConfig = DEFAULT_LLM) -> LlmProvider:
-    """Every LLM the environment configures, tried in this order for each call: Claude (ANTHROPIC_API_KEY, optional
-    ANTHROPIC_MODEL), any OpenAI-compatible API (LLM_MODEL, LLM_API_KEY, optional LLM_BASE_URL), then Ollama
-    (OLLAMA_URL, OLLAMA_MODEL). ValueError when none is configured."""
+    """Every LLM the environment configures, tried in this order for each call: Claude on the Claude subscription
+    through the signed-in Claude Code CLI (CLAUDE_CODE_MODEL, optional CLAUDE_CODE_COMMAND), Claude on the API
+    (ANTHROPIC_API_KEY, optional ANTHROPIC_MODEL), any OpenAI-compatible API (LLM_MODEL, LLM_API_KEY, optional
+    LLM_BASE_URL), then Ollama (OLLAMA_URL, OLLAMA_MODEL). ValueError when none is configured."""
     llms: list[LlmProvider] = []
+    if model := env.get("CLAUDE_CODE_MODEL"):
+        command = env.get("CLAUDE_CODE_COMMAND") or "claude"
+        llms.append(ClaudeCodeProvider(model, max_output_tokens=llm.max_output_tokens, command=command))
     if key := env.get("ANTHROPIC_API_KEY"):
         llms.append(
             AnthropicProvider(
@@ -404,7 +409,8 @@ def llm_from_env(env: Mapping[str, str], llm: LlmConfig = DEFAULT_LLM) -> LlmPro
         llms.append(_ollama(env, llm))
     if not llms:
         raise ValueError(
-            "no LLM configured: set ANTHROPIC_API_KEY, LLM_MODEL and LLM_API_KEY, or OLLAMA_URL and OLLAMA_MODEL"
+            "no LLM configured: set CLAUDE_CODE_MODEL, ANTHROPIC_API_KEY, LLM_MODEL and LLM_API_KEY, "
+            "or OLLAMA_URL and OLLAMA_MODEL"
         )
     return llms[0] if len(llms) == 1 else FallbackLlm(llms)
 

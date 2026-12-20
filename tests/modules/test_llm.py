@@ -4,13 +4,15 @@ network; talking to a real model is opt-in under the `integration` marker."""
 import itertools
 import json
 import os
+import subprocess
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from pydantic import BaseModel
 
@@ -18,6 +20,7 @@ from gpuops.config import LlmConfig
 from gpuops.container import llm_from_env
 from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
+from gpuops.llm.claude_code import ClaudeCodeProvider
 from gpuops.llm.fallback import FallbackLlm
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 from gpuops.llm.ollama import OllamaProvider
@@ -39,6 +42,7 @@ PROVIDERS: dict[str, Callable[[], LlmProvider]] = {
     "ollama": lambda: OllamaProvider("http://localhost:11434", "qwen3:8b"),
     "hosted": lambda: OpenAICompatProvider("gpt-5-mini", api_key="test-key"),
     "claude": lambda: AnthropicProvider(api_key="test-key"),
+    "claude-code": lambda: ClaudeCodeProvider(run=lambda args, stdin, timeout: "{}"),
     "fake": lambda: FakeLlm(),
     "chain": lambda: FallbackLlm([AnthropicProvider(api_key="k"), OllamaProvider("http://localhost:11434", "q")]),
 }
@@ -119,7 +123,111 @@ def test_a_streamed_answer_stops_at_the_timeout_even_while_tokens_keep_coming(ti
     assert len(served) <= (timeout_s or 5) + 2  # it stopped reading the stream
 
 
+class FakeCli:
+    """Answers in place of `claude -p`: `answer` is the structured output when the call carries a JSON schema,
+    `text` the reply otherwise. `error` makes the CLI report a failure. `calls` holds (args, stdin, timeout)."""
+
+    def __init__(self, text: str = "", answer: Any = None, error: str | None = None) -> None:
+        self.text, self.answer, self.error = text, answer, error
+        self.calls: list[tuple[list[str], str, float]] = []
+
+    def __call__(self, args: list[str], stdin: str, timeout: float) -> str:
+        self.calls.append((args, stdin, timeout))
+        out: dict[str, Any] = {"type": "result", "is_error": self.error is not None, "result": self.error or self.text}
+        if "--json-schema" in args and self.error is None:
+            out["structured_output"] = self.answer
+        out["usage"] = {"input_tokens": 10, "cache_read_input_tokens": 5, "output_tokens": 3}
+        return json.dumps(out)
+
+    def schema(self) -> dict[str, Any]:
+        args = self.calls[-1][0]
+        return cast(dict[str, Any], json.loads(args[args.index("--json-schema") + 1]))
+
+
+def test_claude_code_answers_a_plain_call_and_reports_its_tokens() -> None:
+    cli = FakeCli(text="all good")
+    reply = ClaudeCodeProvider(run=cli).chat_model().invoke([SystemMessage("You run GPUs."), HumanMessage("status?")])
+
+    assert isinstance(reply, AIMessage)
+    assert reply.content == "all good"
+    assert reply.usage_metadata is not None and reply.usage_metadata["total_tokens"] == 18
+    assert "You run GPUs." in cli.calls[-1][1] and "status?" in cli.calls[-1][1]
+
+
+def test_claude_code_calls_the_tools_it_was_given() -> None:
+    cli = FakeCli(answer={"text": "", "tool_calls": [{"name": "get_fleet_status", "args": {}}]})
+    reply = ClaudeCodeProvider(run=cli).chat_model().bind_tools([get_fleet_status]).invoke("status?")
+
+    assert isinstance(reply, AIMessage)
+    assert [(c["name"], c["args"]) for c in reply.tool_calls] == [("get_fleet_status", {})]
+    assert reply.tool_calls[0]["id"]
+    assert "get_fleet_status" in json.dumps(cli.schema()) and "The fleet's status." in cli.calls[-1][1]
+
+
+def test_claude_code_sees_the_tool_calls_and_results_so_far() -> None:
+    cli = FakeCli(answer={"text": "done", "tool_calls": []})
+    history = [
+        HumanMessage("status?"),
+        AIMessage("", tool_calls=[{"name": "get_fleet_status", "args": {"node": "pc"}, "id": "c1"}]),
+        ToolMessage("gpu0 at 99 C", tool_call_id="c1"),
+    ]
+    reply = ClaudeCodeProvider(run=cli).chat_model().bind_tools([get_fleet_status]).invoke(history)
+
+    assert isinstance(reply, AIMessage) and reply.content == "done" and not reply.tool_calls
+    assert "gpu0 at 99 C" in cli.calls[-1][1] and '"node": "pc"' in cli.calls[-1][1]
+
+
+@pytest.mark.parametrize("include_raw", [False, True])
+def test_claude_code_gives_structured_output_in_the_requested_shape(include_raw: bool) -> None:
+    cli = FakeCli(answer={"healthy": True})
+    out: Any = ClaudeCodeProvider(run=cli).chat_model().with_structured_output(Verdict, include_raw=include_raw)
+
+    got = out.invoke("healthy?")
+    assert (got["parsed"] if include_raw else got) == Verdict(healthy=True)
+    assert cli.schema()["properties"]["healthy"]["type"] == "boolean"  # the CLI is held to the schema
+
+
+def test_claude_code_reports_a_wrong_shape_as_a_parsing_error_when_raw_is_asked() -> None:
+    cli = FakeCli(answer={"healthy": "maybe"})
+    out: Any = ClaudeCodeProvider(run=cli).chat_model().with_structured_output(Verdict, include_raw=True)
+
+    got = out.invoke("healthy?")
+    assert got["parsed"] is None and got["parsing_error"] is not None
+
+
+def test_claude_code_runs_headless_on_the_chosen_model_without_its_own_tools() -> None:
+    cli = FakeCli(text="ok")
+    ClaudeCodeProvider("opus", command="claude.exe", run=cli).chat_model().invoke("hi")
+
+    args = cli.calls[-1][0]
+    assert args[0] == "claude.exe" and "-p" in args
+    assert args[args.index("--model") + 1] == "opus"
+    assert args[args.index("--tools") + 1] == ""  # no Bash, file edits or web from inside GPUOps
+
+
+def test_claude_code_never_waits_past_its_timeout_but_a_caller_can_ask_for_less() -> None:
+    cli = FakeCli(text="ok")
+    llm = ClaudeCodeProvider(timeout_s=7, run=cli)
+    for timeout_s in (None, 3, 60):
+        llm.chat_model(timeout_s).invoke("hi")
+    assert [timeout for _, _, timeout in cli.calls] == [7, 3, 7]
+
+
+def test_claude_code_failures_are_raised_so_the_chain_moves_on() -> None:
+    with pytest.raises(RuntimeError, match="not signed in"):
+        ClaudeCodeProvider(run=FakeCli(error="not signed in")).chat_model().invoke("hi")
+
+
+def test_claude_code_turns_a_hung_cli_into_a_timeout() -> None:
+    def hangs(args: list[str], stdin: str, timeout: float) -> str:
+        raise subprocess.TimeoutExpired(args, timeout)
+
+    with pytest.raises(TimeoutError):
+        ClaudeCodeProvider(run=hangs).chat_model().invoke("hi")
+
+
 CLAUDE = {"ANTHROPIC_API_KEY": "k"}
+CLAUDE_CODE = {"CLAUDE_CODE_MODEL": "sonnet"}
 OLLAMA = {"OLLAMA_URL": "http://pc:11434", "OLLAMA_MODEL": "qwen3:8b"}
 OPENAI = {"LLM_MODEL": "gpt-5-mini", "LLM_API_KEY": "k"}
 
@@ -142,8 +250,13 @@ def test_a_caller_can_ask_for_a_shorter_timeout_but_never_a_longer_one(provider:
 
 @pytest.mark.parametrize(
     ("env", "kind"),
-    [(CLAUDE, AnthropicProvider), (OLLAMA, OllamaProvider), (OPENAI, OpenAICompatProvider)],
-    ids=["claude", "ollama", "openai-compatible"],
+    [
+        (CLAUDE, AnthropicProvider),
+        (CLAUDE_CODE, ClaudeCodeProvider),
+        (OLLAMA, OllamaProvider),
+        (OPENAI, OpenAICompatProvider),
+    ],
+    ids=["claude", "claude-code", "ollama", "openai-compatible"],
 )
 def test_one_configured_llm_is_used_on_its_own(env: dict[str, str], kind: type[LlmProvider]) -> None:
     assert isinstance(llm_from_env(env), kind)
@@ -158,6 +271,12 @@ def test_configured_llms_get_the_configured_output_cap(env: dict[str, str], cap:
 
 def test_configured_llms_coexist_as_one_chain() -> None:
     llm = llm_from_env(CLAUDE | OLLAMA)
+    assert isinstance(llm, FallbackLlm)
+    assert isinstance(llm.chat_model(), BaseChatModel)
+
+
+def test_the_subscription_coexists_with_the_api_and_ollama() -> None:
+    llm = llm_from_env(CLAUDE_CODE | CLAUDE | OLLAMA)
     assert isinstance(llm, FallbackLlm)
     assert isinstance(llm.chat_model(), BaseChatModel)
 
