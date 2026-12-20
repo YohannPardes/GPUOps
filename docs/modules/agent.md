@@ -112,6 +112,7 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 | Variables | Provider |
 |---|---|
+| `CLAUDE_CODE_MODEL`, `CLAUDE_CODE_COMMAND` (optional) | Claude on the subscription, through the signed-in `claude` CLI (tried first) |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` (optional) | Claude |
 | `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` (optional) | any OpenAI-compatible API |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | Ollama |

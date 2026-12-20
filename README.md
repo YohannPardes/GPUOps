@@ -46,6 +46,7 @@ The variables in `.env`:
 | Variable | Needed | What it is |
 |---|---|---|
 | `GPUOPS_COLLECTOR_TOKEN` | yes | Any long random string. Node agents send it as a Bearer token. |
+| `CLAUDE_CODE_MODEL`, `CLAUDE_CODE_COMMAND` | one LLM at least | Claude on the Claude subscription, through the signed-in Claude Code CLI (`claude -p`), tried first. No API key. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | one LLM at least | Claude. The model defaults to `claude-opus-5-5`. |
 | `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | | Any OpenAI-compatible chat API. |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | | Ollama, for example `http://<gpu-pc>:11434` and `qwen3:8b`. |
