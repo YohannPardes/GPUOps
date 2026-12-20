@@ -78,6 +78,7 @@ It checks where each piece of evidence came from, not what the evidence says.
 
 - **`read_tools(backend, trace)`** gives:
   - `get_fleet_status`
+  - `get_telemetry_summary` (optional `node_id`, `minutes` up to 60, default 15): the same summary an investigation starts from
   - `get_gpu_history` (minutes up to 1,440, `step_s` from 10 to 3,600)
   - `get_system_history`
   - `list_jobs` (newest first, `limit` up to 50, default 20)

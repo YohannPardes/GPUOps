@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from statistics import mean
 from typing import Annotated, Any
 
 from langchain_core.tools import BaseTool, tool
@@ -34,6 +35,8 @@ from gpuops.storage.base import JobStore, MetricsStore, NodeStore
 # bounds on history windows, so one call can't ask for months of points
 Minutes = Annotated[float, Field(gt=0, le=24 * 60)]
 Step = Annotated[int, Field(ge=10, le=3600)]
+MB_PER_GB = 1024
+SummaryMinutes = Annotated[float, Field(gt=0, le=60)]  # a summary reads raw batches, so its window is short
 
 # files a proposal: (action, reason, incident_id) -> the proposal, with its id and permission set
 Propose = Callable[[Action, str, str | None], ActionProposal]
@@ -64,6 +67,13 @@ def read_tools(backend: Backend, trace: Trace) -> list[BaseTool]:
     def get_fleet_status() -> str:
         """Every node with its status, when it was last seen, and its latest GPU and system readings."""
         return _json([{"node": n, "latest": backend.metrics.latest(n.id)} for n in backend.nodes.list()])
+
+    @tool
+    def get_telemetry_summary(node_id: str | None = None, minutes: SummaryMinutes = 15) -> str:
+        """Per node over the last `minutes`: status, seconds since its last report, CPU, and per GPU the min, mean
+        and max of utilization, VRAM, temperature and power, with every throttle reason seen. `node_id` limits it
+        to one node; without it, every node."""
+        return _json(summarize_telemetry(backend, timedelta(minutes=minutes), node_id))
 
     @tool
     def get_gpu_history(node_id: str, gpu_index: int, minutes: Minutes = 15, step_s: Step = 60) -> str:
@@ -127,6 +137,7 @@ def read_tools(backend: Backend, trace: Trace) -> list[BaseTool]:
 
     return [
         get_fleet_status,
+        get_telemetry_summary,
         get_gpu_history,
         get_system_history,
         list_jobs,
@@ -207,3 +218,40 @@ def _hit(hit: Hit) -> dict[str, Any]:
 
 def _json(value: Any) -> str:
     return json.dumps(to_jsonable_python(value))
+
+
+def summarize_telemetry(backend: Backend, window: timedelta, node_id: str | None = None) -> list[dict[str, Any]]:
+    """Per node (or only `node_id`) over `window`: status, seconds since its last report, CPU, and per GPU the
+    spread of each reading and every throttle reason seen."""
+    now = backend.clock()
+    nodes = []
+    for node in backend.nodes.list():
+        if node_id is not None and node.id != node_id:
+            continue
+        batches = backend.metrics.recent(node.id, now - window)
+        summary: dict[str, Any] = {"node_id": node.id, "kind": node.kind, "status": node.status}
+        if batches:
+            summary["last_report_s_ago"] = (now - batches[-1].collected_at).total_seconds()
+            summary["cpu_pct"] = _spread([b.system.cpu_pct for b in batches])
+            summary["gpus"] = []
+            for index in [g.index for g in batches[-1].gpus]:
+                gpu = [g for b in batches for g in b.gpus if g.index == index]
+                memory = [g.memory_used_mb / MB_PER_GB for g in gpu]
+                summary["gpus"].append(
+                    {
+                        "index": index,
+                        "utilization_pct": _spread([g.utilization_pct for g in gpu]),
+                        "memory_used_gb": {"first": round(memory[0], 1), "last": round(memory[-1], 1)}
+                        | _spread(memory),
+                        "memory_total_gb": gpu[-1].memory_total_mb / MB_PER_GB,
+                        "temperature_c": _spread([g.temperature_c for g in gpu]),
+                        "power_w": _spread([g.power_w for g in gpu]),
+                        "throttle_reasons": sorted({r for g in gpu for r in g.throttle_reasons}),
+                    }
+                )
+        nodes.append(summary)
+    return nodes
+
+
+def _spread(values: list[float]) -> dict[str, float]:
+    return {"min": round(min(values), 1), "mean": round(mean(values), 1), "max": round(max(values), 1)}

@@ -36,6 +36,8 @@ def call(tools: list[BaseTool], name: str, **args: Any) -> str:
     ("name", "args", "expected"),
     [
         ("get_fleet_status", {}, "97"),  # the node's latest CPU reading
+        ("get_telemetry_summary", {}, '"max": 97'),  # the peak CPU over the window
+        ("get_telemetry_summary", {"node_id": "workstation", "minutes": 5}, '"utilization_pct"'),
         ("get_gpu_history", {"node_id": "workstation", "gpu_index": 0, "minutes": 15}, "74"),  # the peak temperature
         ("get_system_history", {"node_id": "workstation", "minutes": 15}, "99"),  # the peak CPU
         ("list_jobs", {"status": "failed"}, "j-1"),
@@ -60,11 +62,21 @@ def test_read_tools_return_the_backends_facts(backend: Backend, name: str, args:
         ("get_gpu_history", {"node_id": "workstation", "gpu_index": 0, "minutes": 1_000_000}),
         ("get_gpu_history", {"node_id": "workstation", "gpu_index": 0, "step_s": 0}),
         ("get_system_history", {"node_id": "workstation", "minutes": -5}),
+        ("get_telemetry_summary", {"minutes": 24 * 60}),
     ],
 )
 def test_read_tools_refuse_arguments_out_of_range(backend: Backend, name: str, args: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         call(make_tools(backend, Trace()), name, **args)
+
+
+def test_the_telemetry_summary_can_look_at_one_node(backend: Backend) -> None:
+    tools = make_tools(backend, Trace())
+
+    assert [n["node_id"] for n in json.loads(call(tools, "get_telemetry_summary", node_id="workstation"))] == [
+        "workstation"
+    ]
+    assert json.loads(call(tools, "get_telemetry_summary", node_id="no-such-node")) == []
 
 
 def test_list_jobs_gives_the_most_recent_ones_first_up_to_a_limit(backend: Backend) -> None:
