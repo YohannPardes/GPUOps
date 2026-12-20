@@ -22,6 +22,7 @@ from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
 from gpuops.llm.claude_code import ClaudeCodeProvider
 from gpuops.llm.fallback import FallbackLlm
+from gpuops.llm.logged import LoggedLlm
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 from gpuops.llm.ollama import OllamaProvider
 from gpuops.llm.openai_compat import OpenAICompatProvider
@@ -44,6 +45,7 @@ PROVIDERS: dict[str, Callable[[], LlmProvider]] = {
     "claude": lambda: AnthropicProvider(api_key="test-key"),
     "claude-code": lambda: ClaudeCodeProvider(run=lambda args, stdin, timeout: "{}"),
     "fake": lambda: FakeLlm(),
+    "logged": lambda: LoggedLlm("fake", FakeLlm()),
     "chain": lambda: FallbackLlm([AnthropicProvider(api_key="k"), OllamaProvider("http://localhost:11434", "q")]),
 }
 
@@ -259,7 +261,8 @@ def test_a_caller_can_ask_for_a_shorter_timeout_but_never_a_longer_one(provider:
     ids=["claude", "claude-code", "ollama", "openai-compatible"],
 )
 def test_one_configured_llm_is_used_on_its_own(env: dict[str, str], kind: type[LlmProvider]) -> None:
-    assert isinstance(llm_from_env(env), kind)
+    llm = llm_from_env(env)
+    assert isinstance(llm, LoggedLlm) and isinstance(llm.provider, kind)
 
 
 @pytest.mark.parametrize(
@@ -340,6 +343,39 @@ def test_the_daily_cap_counts_what_the_answering_provider_spent(call: str) -> No
     }
     calls[call]()
     assert ledger.remaining() < 1_000
+
+
+@pytest.mark.parametrize("call", ["plain", "tools", "structured"])
+def test_each_call_logs_which_llm_answered_and_how_long_it_took(call: str, caplog: pytest.LogCaptureFixture) -> None:
+    model = LoggedLlm("claude-code sonnet", FakeLlm(answers=SAYS, tokens_per_call=10)).chat_model()
+    calls: dict[str, Callable[[], object]] = {
+        "plain": lambda: model.invoke("status?"),
+        "tools": lambda: model.bind_tools([get_fleet_status]).invoke("status?"),
+        "structured": lambda: model.with_structured_output(Verdict).invoke("healthy?"),
+    }
+    with caplog.at_level("INFO", logger="gpuops.llm"):
+        calls[call]()
+    [line] = [r for r in caplog.records if r.name == "gpuops.llm"]
+    assert line.levelname == "INFO" and "claude-code sonnet" in line.message
+    assert " s" in line.message and "10 tokens" in line.message
+
+
+@pytest.mark.parametrize("call", ["plain", "tools", "structured"])
+def test_a_fallback_logs_the_failure_then_the_llm_that_answered(call: str, caplog: pytest.LogCaptureFixture) -> None:
+    chain = FallbackLlm(
+        [LoggedLlm("claude-code sonnet", FakeLlm(down=True)), LoggedLlm("ollama q", FakeLlm(answers=SAYS))]
+    )
+    model = chain.chat_model()
+    calls: dict[str, Callable[[], object]] = {
+        "plain": lambda: model.invoke("status?"),
+        "tools": lambda: model.bind_tools([get_fleet_status]).invoke("status?"),
+        "structured": lambda: model.with_structured_output(Verdict).invoke("healthy?"),
+    }
+    with caplog.at_level("INFO", logger="gpuops.llm"):
+        calls[call]()
+    lines = [(r.levelname, r.message) for r in caplog.records if r.name == "gpuops.llm"]
+    assert [level for level, _ in lines] == ["WARNING", "INFO"]
+    assert "claude-code sonnet" in lines[0][1] and "ollama q" in lines[1][1]
 
 
 @pytest.mark.integration

@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Sequence
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from statistics import mean
 from typing import Any, cast
@@ -209,11 +210,20 @@ class _ContractChatModel(BaseChatModel):
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Runnable[Any, Any]:
         def answer(messages: Any) -> Any:
-            self._reach(messages)
+            # a real structured call goes through the chat model, so its callbacks (metering, logs) see it
+            handlers, run_id = self.callbacks if isinstance(self.callbacks, list) else [], uuid4()
+            for handler in handlers:
+                with suppress(NotImplementedError):  # a handler that doesn't watch call starts
+                    handler.on_chat_model_start({}, [], run_id=run_id)
+            try:
+                self._reach(messages)
+            except ConnectionError as e:
+                for handler in handlers:
+                    handler.on_llm_error(e, run_id=run_id)
+                raise
             raw = AIMessage(content="{}", usage_metadata=self._usage())
-            # a real structured call goes through the chat model, so its callbacks (metering) see the reply
-            for handler in self.callbacks if isinstance(self.callbacks, list) else []:
-                handler.on_llm_end(LLMResult(generations=[[ChatGeneration(message=raw)]]), run_id=uuid4())
+            for handler in handlers:
+                handler.on_llm_end(LLMResult(generations=[[ChatGeneration(message=raw)]]), run_id=run_id)
             if not kwargs.get("include_raw"):
                 return parse()
             try:

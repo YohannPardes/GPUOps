@@ -70,6 +70,7 @@ from gpuops.llm.anthropic import AnthropicProvider
 from gpuops.llm.base import LlmProvider
 from gpuops.llm.claude_code import ClaudeCodeProvider
 from gpuops.llm.fallback import FallbackLlm
+from gpuops.llm.logged import LoggedLlm
 from gpuops.llm.metering import MeteredLlm, TokenLedger
 from gpuops.llm.ollama import OllamaProvider
 from gpuops.llm.openai_compat import OpenAICompatProvider
@@ -386,27 +387,26 @@ def llm_from_env(env: Mapping[str, str], llm: LlmConfig = DEFAULT_LLM) -> LlmPro
     through the signed-in Claude Code CLI (CLAUDE_CODE_MODEL, optional CLAUDE_CODE_COMMAND), Claude on the API
     (ANTHROPIC_API_KEY, optional ANTHROPIC_MODEL), any OpenAI-compatible API (LLM_MODEL, LLM_API_KEY, optional
     LLM_BASE_URL), then Ollama (OLLAMA_URL, OLLAMA_MODEL). ValueError when none is configured."""
-    llms: list[LlmProvider] = []
+    llms: list[LlmProvider] = []  # each logs its calls under its name, so the logs show which one answered
     if model := env.get("CLAUDE_CODE_MODEL"):
         command = env.get("CLAUDE_CODE_COMMAND") or "claude"
-        llms.append(ClaudeCodeProvider(model, max_output_tokens=llm.max_output_tokens, command=command))
+        provider = ClaudeCodeProvider(model, max_output_tokens=llm.max_output_tokens, command=command)
+        llms.append(LoggedLlm(f"claude-code {model}", provider))
     if key := env.get("ANTHROPIC_API_KEY"):
+        model = env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL
         llms.append(
-            AnthropicProvider(
-                key, env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL, max_output_tokens=llm.max_output_tokens
-            )
+            LoggedLlm(f"anthropic {model}", AnthropicProvider(key, model, max_output_tokens=llm.max_output_tokens))
         )
     if env.get("LLM_MODEL") and env.get("LLM_API_KEY"):
-        llms.append(
-            OpenAICompatProvider(
-                env["LLM_MODEL"],
-                env["LLM_API_KEY"],
-                env.get("LLM_BASE_URL") or None,
-                max_output_tokens=llm.max_output_tokens,
-            )
+        compat = OpenAICompatProvider(
+            env["LLM_MODEL"],
+            env["LLM_API_KEY"],
+            env.get("LLM_BASE_URL") or None,
+            max_output_tokens=llm.max_output_tokens,
         )
+        llms.append(LoggedLlm(f"openai-compatible {env['LLM_MODEL']}", compat))
     if env.get("OLLAMA_URL") and env.get("OLLAMA_MODEL"):
-        llms.append(_ollama(env, llm))
+        llms.append(LoggedLlm(f"ollama {env['OLLAMA_MODEL']}", _ollama(env, llm)))
     if not llms:
         raise ValueError(
             "no LLM configured: set CLAUDE_CODE_MODEL, ANTHROPIC_API_KEY, LLM_MODEL and LLM_API_KEY, "

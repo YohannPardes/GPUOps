@@ -45,7 +45,9 @@ class _FallbackChat(BaseChatModel):
         error: Exception | None = None
         for model in self.models:
             try:
-                return model._generate(messages, stop=stop, **kwargs)  # this model's callbacks see the result
+                # through generate, so this model's own callbacks (its log) see the call; the chain's don't run twice
+                result = model.generate([messages], stop=stop, **kwargs)
+                return ChatResult(generations=result.generations[0], llm_output=result.llm_output)
             except Exception as e:  # down, timed out, refused: whatever the provider raises
                 error = e
         assert error is not None
