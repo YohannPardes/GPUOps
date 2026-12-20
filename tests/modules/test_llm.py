@@ -178,6 +178,85 @@ def test_claude_code_is_told_to_request_tools_in_its_answer_not_to_call_them_its
         assert "tool_calls" in text and "cannot call" in text
 
 
+ASK = {"text": "Checking.", "tool_calls": [{"name": "get_fleet_status", "args": {}}]}
+GAVE_UP = {"text": 'The get_fleet_status call failed with "No such tool available".', "tool_calls": []}
+DONE = {"text": "All good.", "tool_calls": []}
+
+
+def cli_result(answer: dict[str, Any] | None, num_turns: int) -> dict[str, Any]:
+    """What `claude -p` prints. A clean answer takes 2 turns; each tool the model tried to call itself adds one."""
+    out = {"type": "result", "subtype": "success", "is_error": False, "num_turns": num_turns, "stop_reason": "tool_use"}
+    out |= {"permission_denials": [], "result": json.dumps(answer), "usage": {"input_tokens": 10, "output_tokens": 3}}
+    return out | ({"structured_output": answer} if answer else {})
+
+
+class ScriptedCli:
+    """Answers in place of `claude -p` with `results` in order, each call taking `took_s` on `clock`. A result of
+    None hangs until the timeout."""
+
+    def __init__(self, *results: dict[str, Any] | None, took_s: float = 1) -> None:
+        self.results, self.took_s, self.now = list(results), took_s, 0.0
+        self.prompts: list[str] = []
+        self.timeouts: list[float] = []
+
+    def __call__(self, args: list[str], stdin: str, timeout: float) -> str:
+        self.prompts.append(stdin)
+        self.timeouts.append(timeout)
+        self.now += self.took_s
+        result = self.results.pop(0)
+        if result is None:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return json.dumps(result)
+
+    def ask(self) -> AIMessage:
+        llm = ClaudeCodeProvider(timeout_s=7, run=self, clock=lambda: self.now)
+        reply = llm.chat_model().bind_tools([get_fleet_status]).invoke("status?")
+        assert isinstance(reply, AIMessage)
+        return reply
+
+
+@pytest.mark.parametrize("lost", [cli_result(GAVE_UP, 3), cli_result(None, 2)], ids=["gave up", "no answer"])
+def test_claude_code_asks_again_when_the_model_lost_its_tool_calls(lost: dict[str, Any]) -> None:
+    # Regression: the model called GPUOps' tools as the CLI's own, got "No such tool available" and concluded
+    # without them.
+    cli = ScriptedCli(lost, cli_result(ASK, 2))
+    reply = cli.ask()
+
+    assert [c["name"] for c in reply.tool_calls] == ["get_fleet_status"]
+    assert cli.prompts[1].startswith(cli.prompts[0])  # the same conversation, then a reminder
+    assert "tool_calls" in cli.prompts[1][len(cli.prompts[0]) :]
+    assert reply.usage_metadata is not None and reply.usage_metadata["total_tokens"] == 26  # both calls are paid for
+
+
+@pytest.mark.parametrize("fine", [cli_result(ASK, 6), cli_result(DONE, 2)], ids=["recovered", "done"])
+def test_claude_code_asks_once_when_no_tool_call_was_lost(fine: dict[str, Any]) -> None:
+    cli = ScriptedCli(fine)
+    assert cli.ask().content == fine["structured_output"]["text"]
+    assert len(cli.prompts) == 1
+
+
+def test_claude_code_asks_again_only_once() -> None:
+    cli = ScriptedCli(cli_result(GAVE_UP, 3), cli_result(GAVE_UP, 4))
+    assert cli.ask().content == GAVE_UP["text"]
+    assert len(cli.prompts) == 2
+
+
+def test_claude_code_asks_again_within_the_time_left() -> None:
+    cli = ScriptedCli(cli_result(GAVE_UP, 3), cli_result(ASK, 2), took_s=5)
+    cli.ask()
+    assert cli.timeouts == [7, 2]
+
+    late = ScriptedCli(cli_result(GAVE_UP, 3), took_s=7)
+    assert late.ask().content == GAVE_UP["text"]
+    assert len(late.prompts) == 1
+
+
+def test_claude_code_keeps_the_first_answer_when_asking_again_times_out() -> None:
+    cli = ScriptedCli(cli_result(GAVE_UP, 3), None)
+    assert cli.ask().content == GAVE_UP["text"]
+    assert len(cli.prompts) == 2
+
+
 def test_claude_code_sees_the_tool_calls_and_results_so_far() -> None:
     cli = FakeCli(answer={"text": "done", "tool_calls": []})
     history = [
