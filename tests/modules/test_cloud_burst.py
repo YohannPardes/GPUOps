@@ -46,7 +46,6 @@ def burst(
     config = CloudConfig(
         max_nodes=max_nodes,
         max_cost_per_hour=max_cost_per_hour,
-        idle_stop_minutes=15,
         providers={"simulated": CloudProviderConfig(allowed_models=allowed_models or [])} | (settings or {}),
     )
     return CloudBurst({p.name: p for p in providers}, config, InMemoryNodeStore())
@@ -149,14 +148,14 @@ def test_a_provider_that_is_down_does_not_block_the_others() -> None:
 
 
 def test_providers_must_be_keyed_by_their_own_name() -> None:
-    config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15)
+    config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0)
     with pytest.raises(ValueError):
         CloudBurst({"runpod": SimulatedProvider(OFFERS, CATALOG)}, config, InMemoryNodeStore())
 
 
 def test_only_rented_nodes_can_be_stopped() -> None:
     local = Node(id="pc", kind="local", status="online", gpus=[])
-    b = CloudBurst({}, CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15), InMemoryNodeStore(local))
+    b = CloudBurst({}, CloudConfig(max_nodes=1, max_cost_per_hour=3.0), InMemoryNodeStore(local))
 
     with pytest.raises(KeyError):
         b.stop("never-rented")
@@ -167,7 +166,7 @@ def test_only_rented_nodes_can_be_stopped() -> None:
 def test_a_job_bursts_to_cloud_only_after_approval() -> None:
     """The module end to end: an offer becomes a provision_node proposal, rented once a person approves."""
     nodes, notifier = InMemoryNodeStore(), RecordingNotifier()
-    config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15)
+    config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0)
     b = CloudBurst({"simulated": SimulatedProvider(OFFERS, CATALOG)}, config, nodes)
 
     def provision(proposal: ActionProposal) -> None:

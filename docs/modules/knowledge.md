@@ -26,7 +26,7 @@ query ────────────────────────�
 | `QdrantVectorStore` | `qdrant_store.py` | One Qdrant collection: server, local folder or `:memory:` |
 
 The models live in `gpuops/domain/knowledge.py`:
-- `DocMetadata` has `doc_id`, `kind` (`documentation`, `runbook`, `policy`, `profile`, `incident` or `lesson`, a note the agent wrote about its own mistake), `source`, `title`, and the optional `version`, `framework` and `error_category`.
+- `DocMetadata` has `doc_id`, `kind` (`documentation`, `runbook`, `policy`, `profile`, `incident` or `lesson`, a note the agent wrote about its own mistake), `source`, `title`, and the optional `version`, `url` and `error_category`.
 - `Chunk` has `id`, `text`, `metadata`, `heading_path` and `page`.
 - `Hit` has `chunk` and `score`.
 

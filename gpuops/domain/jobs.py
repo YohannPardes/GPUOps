@@ -19,7 +19,6 @@ class JobSpec(BaseModel):
     name: str
     command: list[str]  # what the node agent runs, e.g. ["python", "train.py"]
     estimated_vram_gb: float = Field(gt=0)  # per GPU
-    estimated_duration_minutes: float | None = None
     gpus: int = Field(default=1, ge=1)  # all on the same node
     importance: int = Field(default=2, ge=MIN_IMPORTANCE, le=MAX_IMPORTANCE)  # queue order: highest first
     exclusive_gpu: bool = False

@@ -48,7 +48,7 @@ Keep a log of GPU UUIDs of bad nodes, so you notice when the provider gives you 
 
 ## Cost hygiene
 
-- Stop idle nodes (GPUOps does this after `idle_stop_minutes`).
+- Stop idle nodes (in GPUOps, with an approved `stop_node`).
 - Renting a bigger GPU only helps if the model cannot fit; an OOM from too large a batch is fixed by a smaller batch or gradient accumulation.
 - Data transfer and storage are billed separately by many providers.
 

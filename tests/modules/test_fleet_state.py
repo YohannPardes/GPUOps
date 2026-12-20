@@ -21,7 +21,7 @@ FLEET = FleetConfig(
         NodeConfig(id="ws", kind="local", source="nvml", gpus=[Gpu(index=0, model="big")]),
         NodeConfig(id="old", kind="local", source="nvml", enabled=False, gpus=[Gpu(index=0, model="big")]),
     ],
-    cloud=CloudConfig(max_nodes=1, max_cost_per_hour=3, idle_stop_minutes=15),
+    cloud=CloudConfig(max_nodes=1, max_cost_per_hour=3),
 )
 RENTED = Node(
     id="cloud-1",

@@ -32,7 +32,6 @@ decisions:                     # answerers to try in order for each need: rules,
   fast:    [jev, llm, ollama]
   cheap:   [ollama, jev, llm]
   quality: [llm, ollama, rules]
-  complex: [ollama, llm, rules]
   routing: [rules, jev, llm]
 
 triage:                        # decisions around investigations: triage and dedup (fast), failure cause (cheap),

@@ -343,7 +343,6 @@ little. Another program shared the GPU, so the times are indicative. The per-sce
   off.
 - **The API trusts its network.** Only the node agents' routes need a token. The other routes are meant for the LAN
   and the Telegram bot on the same host, not the internet.
-- **No idle stop for cloud nodes.** `cloud.idle_stop_minutes` is in `fleet.yaml`, but a rented node is stopped only
-  through an approved `stop_node`.
+- **No idle stop for cloud nodes.** A rented node is stopped only through an approved `stop_node`.
 - **Investigations run inside the tick.** A long investigation delays the next cycle; there is no worker pool.
 - Each module's own limits are at the end of its page in [docs/modules/](docs/modules/).

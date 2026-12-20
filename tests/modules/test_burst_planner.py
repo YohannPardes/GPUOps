@@ -25,7 +25,7 @@ class Rig:
     def __init__(self) -> None:
         clock, ids = FakeClock(), count(1)
         self.nodes = InMemoryNodeStore()
-        config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0, idle_stop_minutes=15)
+        config = CloudConfig(max_nodes=1, max_cost_per_hour=3.0)
         provider = SimulatedProvider([GpuOffer(model="a100-80gb", gpus=1, cost_per_hour=1.6)], CATALOG)
         self.burst = CloudBurst({provider.name: provider}, config, self.nodes)
         self.scheduler = Scheduler(

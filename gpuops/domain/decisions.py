@@ -47,7 +47,6 @@ class DecisionRoutes(BaseModel):
     fast: list[Answerer] = Field(default=["jev", "llm", "ollama"], min_length=1)
     cheap: list[Answerer] = Field(default=["ollama", "jev", "llm"], min_length=1)
     quality: list[Answerer] = Field(default=["llm", "ollama", "rules"], min_length=1)
-    complex: list[Answerer] = Field(default=["ollama", "llm", "rules"], min_length=1)
     routing: list[Answerer] = Field(default=["rules", "jev", "llm"], min_length=1)
 
 

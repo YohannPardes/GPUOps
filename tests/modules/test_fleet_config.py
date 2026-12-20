@@ -17,7 +17,7 @@ def valid() -> dict[str, Any]:
         "gpu_models": {"rtx-5090": {"name": "NVIDIA GeForce RTX 5090", "vram_gb": 32, "power_limit_w": 575}},
         "defaults": {"vram_reserve_gb": 2, "heartbeat_timeout_s": 15},
         "nodes": [{"id": "ws", "kind": "local", "source": "nvml", "gpus": [{"index": 0, "model": "rtx-5090"}]}],
-        "cloud": {"max_nodes": 1, "max_cost_per_hour": 3, "idle_stop_minutes": 15, "providers": {}},
+        "cloud": {"max_nodes": 1, "max_cost_per_hour": 3, "providers": {}},
     }
 
 
