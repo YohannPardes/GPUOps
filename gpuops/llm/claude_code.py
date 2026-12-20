@@ -27,8 +27,15 @@ Runner = Callable[[list[str], str, float], str]
 # the CLI's own system prompt is replaced: the conversation, GPUOps' system prompt included, comes on stdin
 SYSTEM = (
     "You are the language model behind GPUOps. The conversation so far is given as a transcript. "
-    "Reply to its last message as the assistant. You have no tools of your own; when tools are listed, call them "
-    "only through the tool_calls field of your answer."
+    "Reply to its last message as the assistant. You have no tools of your own and cannot call any tool directly. "
+    "When GPUOps tools are listed, request them by listing them in the tool_calls field of your JSON answer: "
+    "GPUOps runs them and sends you their results in the next turn."
+)
+# after the tool list: told only "tools you may call", the model called them as its own and got "No such tool"
+TOOLS_INTRO = (
+    "GPUOps tools. You cannot call these yourself: calling one directly fails. To use them, answer with their "
+    "names and args in tool_calls (several at once if useful); GPUOps runs them and replies with the results. "
+    "Leave tool_calls empty only when you are done and give your answer in text."
 )
 
 
@@ -119,7 +126,7 @@ class _ClaudeCode(BaseChatModel):
         prompt = _transcript(messages)
         if tools:
             json_schema = _tool_answer(tools)
-            prompt += "\n\nTools you may call:\n" + json.dumps(tools, indent=1)
+            prompt += f"\n\n{TOOLS_INTRO}\n" + json.dumps(tools, indent=1)
         args = [self.command, "-p", "--output-format", "json", "--model", self.model, "--tools", ""]
         args += ["--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--system-prompt", SYSTEM]
         if json_schema:

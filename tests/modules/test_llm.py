@@ -166,6 +166,18 @@ def test_claude_code_calls_the_tools_it_was_given() -> None:
     assert "get_fleet_status" in json.dumps(cli.schema()) and "The fleet's status." in cli.calls[-1][1]
 
 
+def test_claude_code_is_told_to_request_tools_in_its_answer_not_to_call_them_itself() -> None:
+    # Regression: told only "Tools you may call", Sonnet called them as its own tools, got "No such tool
+    # available" from the CLI, and gave up with "insufficient evidence".
+    cli = FakeCli(answer={"text": "", "tool_calls": []})
+    ClaudeCodeProvider(run=cli).chat_model().bind_tools([get_fleet_status]).invoke("status?")
+
+    args, stdin, _ = cli.calls[-1]
+    system = args[args.index("--system-prompt") + 1]
+    for text in (system, stdin):
+        assert "tool_calls" in text and "cannot call" in text
+
+
 def test_claude_code_sees_the_tool_calls_and_results_so_far() -> None:
     cli = FakeCli(answer={"text": "done", "tool_calls": []})
     history = [

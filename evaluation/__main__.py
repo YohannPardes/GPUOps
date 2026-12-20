@@ -5,8 +5,9 @@ from its mistakes on every other scenario (into --lessons-dir, apart from the ru
 scored without and then with those lessons. --learn-on-dev also writes lessons from the whole dev set, which is
 never scored then. It writes learning.md and learning.jsonl, leaving results.md as it is.
 
-B, C and D use every LLM the environment configures, chained as gpuops.container.llm_from_env does: Claude
-(ANTHROPIC_API_KEY), an OpenAI-compatible API (LLM_MODEL, LLM_API_KEY) and Ollama (OLLAMA_URL, OLLAMA_MODEL).
+B, C and D use every LLM the environment configures, chained as gpuops.container.llm_from_env does: Claude on
+the subscription (CLAUDE_CODE_MODEL), Claude (ANTHROPIC_API_KEY), an OpenAI-compatible API (LLM_MODEL, LLM_API_KEY)
+and Ollama (OLLAMA_URL, OLLAMA_MODEL).
 C and D also need embeddings for the knowledge base: EMBEDDINGS_URL, EMBEDDINGS_MODEL, EMBEDDINGS_DIMENSION and
 optionally EMBEDDINGS_API_KEY. A needs nothing."""
 
@@ -130,6 +131,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     )
     # The LLMs llm_from_env chains, in its order
     models = [
+        f"claude-code {env['CLAUDE_CODE_MODEL']}" if env.get("CLAUDE_CODE_MODEL") else None,
         (env.get("ANTHROPIC_MODEL") or ANTHROPIC_MODEL) if env.get("ANTHROPIC_API_KEY") else None,
         env.get("LLM_MODEL") if env.get("LLM_API_KEY") else None,
         env.get("OLLAMA_MODEL") if env.get("OLLAMA_URL") else None,
