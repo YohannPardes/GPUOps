@@ -25,6 +25,7 @@ Build it with `Agent(llm, backend, limits, ledger=None)`. It uses `backend.clock
 - **The backend owns ids and timestamps.** The model fills a `Finding`. The backend adds `incident_id` (`INC-` and 8 hex characters), `created_at` and `action_ids` to make an `IncidentReport`.
 - **An investigation always returns a report.** If the model gives no valid conclusion, or the daily cap is already reached, the report is built from what the backend knows: node, GPU, severity and symptom. It has category `unknown`, low confidence and `insufficient_evidence`.
 - **Questions only get the read tools.** An `IncidentReport` comes back only if the model found a problem that still has evidence after grounding. `Answer.related_incident_id` then points to it.
+- **Where an investigation starts.** Before its first tool call, `investigate` gets a brief (`gpuops/agent/brief.py`). The brief holds a summary of the last 15 minutes of fleet telemetry, citable as `telemetry`, and the knowledge base's best hits for the trigger, lessons included. The model then checks that picture with its tools and proposes fixes. The evaluation's C config gets the same brief, in a single call.
 - **Past the daily cap,** `investigate` and `answer` make no LLM call and return an insufficient-evidence result. The drafts raise `AgentUnavailable`.
 - **A draft is one structured call.** It never files anything. A draft that doesn't validate raises `DraftRefused`.
 - **Errors in the API.** `DraftRefused` becomes 422 and `AgentUnavailable` becomes 503 (`gpuops/api/app.py`).
