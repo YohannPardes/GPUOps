@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel, LanguageModelInput
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages.ai import add_usage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.utils.function_calling import convert_to_json_schema, convert_to_openai_tool
@@ -37,6 +39,12 @@ TOOLS_INTRO = (
     "names and args in tool_calls (several at once if useful); GPUOps runs them and replies with the results. "
     "Leave tool_calls empty only when you are done and give your answer in text."
 )
+ASK_AGAIN = (
+    "Reminder: your previous attempt at this reply tried to call a tool directly. That failed and nothing ran, but "
+    "the GPUOps tools do work. Don't call any tool yourself: put every call you want in the tool_calls field of your "
+    "answer. If you need no more tools, leave tool_calls empty and answer in text."
+)
+CLEAN_TURNS = 2  # the turns the CLI counts for a schema answer; each tool the model tried to call itself adds one
 
 
 class ClaudeCodeProvider(LlmProvider):
@@ -50,12 +58,14 @@ class ClaudeCodeProvider(LlmProvider):
         max_output_tokens: int = 4096,
         command: str = "claude",
         run: Runner | None = None,  # tests answer in place of the CLI
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._timeout_s = timeout_s
         self._settings: dict[str, Any] = {
             "model": model,
             "command": command,
             "run": run or _cli(max_output_tokens),
+            "clock": clock,
         }
         self._model = _ClaudeCode(**self._settings, timeout_s=timeout_s)
 
@@ -85,6 +95,7 @@ class _ClaudeCode(BaseChatModel):
     model: str
     command: str
     run: Runner
+    clock: Callable[[], float]
     timeout_s: float
 
     @property
@@ -131,13 +142,38 @@ class _ClaudeCode(BaseChatModel):
         args += ["--no-session-persistence", "--setting-sources", "", "--strict-mcp-config", "--system-prompt", SYSTEM]
         if json_schema:
             args += ["--json-schema", json.dumps(json_schema)]
+        started = self.clock()
+        out = self._ask(args, prompt, self.timeout_s)
+        reply = _reply(out, json_schema, bool(tools))
+        left = self.timeout_s - (self.clock() - started)
+        if tools and left > 0 and _lost_tool_calls(out):
+            try:
+                again = _reply(self._ask(args, f"{prompt}\n\n{ASK_AGAIN}", left), json_schema, True)
+            except TimeoutError:
+                pass  # the first answer is still better than none
+            else:
+                again.usage_metadata = add_usage(reply.usage_metadata, again.usage_metadata)
+                reply = again
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+    def _ask(self, args: list[str], prompt: str, timeout_s: float) -> dict[str, Any]:
+        """One CLI call's result. TimeoutError when it hangs, RuntimeError when the CLI reports a failure."""
         try:
-            out = json.loads(self.run(args, prompt, self.timeout_s))
+            out: dict[str, Any] = json.loads(self.run(args, prompt, timeout_s))
         except subprocess.TimeoutExpired as e:
-            raise TimeoutError(f"claude -p gave no answer within {self.timeout_s} s") from e
+            raise TimeoutError(f"claude -p gave no answer within {timeout_s} s") from e
         if out.get("is_error"):
             raise RuntimeError(f"claude -p failed: {out.get('result')}")
-        return ChatResult(generations=[ChatGeneration(message=_reply(out, json_schema, bool(tools)))])
+        return out
+
+
+def _lost_tool_calls(out: dict[str, Any]) -> bool:
+    """Whether the model seems to have called GPUOps' tools as the CLI's own ("No such tool available") and then
+    answered without requesting any. It can also be a clean answer that took an extra turn: that costs one call."""
+    answer = out.get("structured_output")
+    if not isinstance(answer, dict):
+        return True
+    return not answer.get("tool_calls") and out.get("num_turns", CLEAN_TURNS) > CLEAN_TURNS
 
 
 def _transcript(messages: list[BaseMessage]) -> str:
