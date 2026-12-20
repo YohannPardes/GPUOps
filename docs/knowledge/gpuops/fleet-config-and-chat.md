@@ -2,7 +2,7 @@
 title: "GPUOps fleet, configuration and the Telegram chat"
 kind: documentation
 source: gpuops
-url: https://github.com/YohannPardes/gpuops/blob/main/README.md
+url: https://github.com/YohannPardes/gpuops/blob/main/gpuops/README.md
 license: "GPUOps project documentation"
 retrieved: 2026-12-19
 ---

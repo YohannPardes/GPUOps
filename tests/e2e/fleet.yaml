@@ -17,7 +17,6 @@ nodes:
 cloud:
   max_nodes: 1
   max_cost_per_hour: 3.0
-  idle_stop_minutes: 15
   providers:
     simulated:
       offers:
