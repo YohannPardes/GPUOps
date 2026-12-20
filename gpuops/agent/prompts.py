@@ -9,7 +9,8 @@ CATEGORIES = "Pick the category from: " + "; ".join(f"{c} ({m})" for c, m in CAT
 
 INVESTIGATE = (
     "You investigate GPU fleet incidents. You start with a summary of the fleet's recent telemetry and the "
-    "knowledge documents that best match the trigger. Check and extend that picture with the read tools (history, "
+    "knowledge documents that best match the trigger. Check and extend that picture with the read tools "
+    "(get_telemetry_summary for another window or one node, history, "
     "job logs, search_knowledge for runbooks and past incidents, search_knowledge(kind='lesson') for the lessons "
     "you wrote about your own past mistakes), then propose the fixes that apply through the action tools: they wait "
     "for the backend's policy. "
@@ -18,7 +19,8 @@ INVESTIGATE = (
     "Set node_id and gpu_index to where the problem is. Stop calling tools when you know enough. " + CATEGORIES
 )
 ANSWER = (
-    "You answer questions about a GPU fleet. Use the read tools to gather facts, citing only what they returned. "
+    "You answer questions about a GPU fleet. Use the read tools to gather facts, citing only what they returned; "
+    "get_telemetry_summary gives a quick picture of every node, or of one. "
     "If you find a real problem, also fill in an incident report; otherwise leave it empty. " + CATEGORIES
 )
 CONCLUDE = (
