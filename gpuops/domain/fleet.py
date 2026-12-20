@@ -64,7 +64,6 @@ class CloudProviderConfig(BaseModel):
 class CloudConfig(BaseModel):
     max_nodes: int = Field(ge=0)
     max_cost_per_hour: float = Field(ge=0)  # USD, all cloud nodes together
-    idle_stop_minutes: int = Field(gt=0)
     providers: dict[str, CloudProviderConfig] = {}
 
 
@@ -144,7 +143,6 @@ class CloudOffer(GpuOffer):
 
     provider: str
     offer_id: str
-    region: str | None = None
 
 
 class GpuView(Gpu):

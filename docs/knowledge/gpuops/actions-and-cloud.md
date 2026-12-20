@@ -24,5 +24,4 @@ A job goes to a rented cloud GPU only when it sets allow_cloud: true and no owne
 ## Cloud limits (fleet.yaml, cloud section)
 - max_nodes: the most cloud nodes rented at once (2).
 - max_cost_per_hour: the most all cloud nodes may cost together per hour (3.0 USD).
-- idle_stop_minutes: declared (15) but not enforced yet; stop an idle node with an approved stop_node.
-A rental that would break a limit is refused even with approval. The limits are checked again at rental time with the offer's current price. For the demo, cloud GPUs come from a simulated provider with made-up prices (an A100 80GB at 1.6 USD per hour, two H100 80GB at 5.0 USD per hour); the RunPod adapter is not built.
+An idle cloud node is not stopped on its own: stop it with an approved stop_node. A rental that would break a limit is refused even with approval. The limits are checked again at rental time with the offer's current price. For the demo, cloud GPUs come from a simulated provider with made-up prices (an A100 80GB at 1.6 USD per hour, two H100 80GB at 5.0 USD per hour); the RunPod adapter is not built.

@@ -11,7 +11,7 @@ every part: **the agent recommends, the deterministic backend validates and exec
 rents a GPU or stops a node itself. It files a proposal, and code decides whether that proposal runs on its own or
 waits for a person.
 
-How to install and run it is in the [README](README.md). Each module has a reference page in
+How to install and run it is in the [README](README.md) and the README of each part it links to. Each module has a reference page in
 [docs/modules/](docs/modules/), listed under [Components](#components).
 
 ## Architecture
@@ -113,7 +113,7 @@ Each step is attempted on its own (`gpuops/guard.py`), so one that fails never s
 | Agent, LLMs, decisions | `gpuops/agent/`, `gpuops/llm/`, `gpuops/decisions/` | The bounded tool loop, the tools, grounding, the incident desk, LLM providers with fallback, the daily token cap, and small typed decision models | [agent.md](docs/modules/agent.md) |
 | Telegram | `gpuops/telegram/` | The administrator's chat: reports, Approve and Reject buttons, and questions to the agent | [telegram.md](docs/modules/telegram.md) |
 | API | `gpuops/api/` | FastAPI routes on the services `build_system` hands over | below |
-| Evaluation | `evaluation/` | Rules vs LLM vs RAG vs agent on 13 fault-injection scenarios | [evaluation/README.md](evaluation/README.md) |
+| Evaluation | `evaluation/` | Rules vs LLM vs RAG vs agent on 32 fault-injection scenarios | [evaluation/README.md](evaluation/README.md) |
 
 ### The API
 
@@ -127,6 +127,7 @@ The live schema is at `/docs` on the running server.
 | `GET /api/rules`, `POST /api/rules/from-text`, `DELETE /api/rules/{id}` | Monitoring rules; the agent drafts one from plain language |
 | `GET /api/actions`, `POST /api/actions/{id}/approve`, `.../reject` | Proposals and their approval (Telegram's buttons call these) |
 | `GET /api/incidents`, `GET /api/incidents/{id}` | Filed incident reports |
+| `POST /api/incidents/{id}/correction` | Say what an incident really was; the agent writes a lesson about its mistake, which later investigations find in the knowledge base |
 | `POST /api/questions` | A free-form question: an `Answer`, plus an `IncidentReport` when the agent finds a real problem |
 | `POST /api/telemetry`, `GET /api/nodes/{id}/assignments`, `POST /api/nodes/{id}/jobs/{job}/status` | The node agents' protocol, behind the collector token |
 
@@ -343,7 +344,6 @@ little. Another program shared the GPU, so the times are indicative. The per-sce
   off.
 - **The API trusts its network.** Only the node agents' routes need a token. The other routes are meant for the LAN
   and the Telegram bot on the same host, not the internet.
-- **No idle stop for cloud nodes.** `cloud.idle_stop_minutes` is in `fleet.yaml`, but a rented node is stopped only
-  through an approved `stop_node`.
+- **No idle stop for cloud nodes.** A rented node is stopped only through an approved `stop_node`.
 - **Investigations run inside the tick.** A long investigation delays the next cycle; there is no worker pool.
 - Each module's own limits are at the end of its page in [docs/modules/](docs/modules/).

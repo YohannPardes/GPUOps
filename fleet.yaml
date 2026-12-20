@@ -29,7 +29,6 @@ nodes:                         # machines you own
 cloud:                         # limits for nodes rented at runtime
   max_nodes: 2
   max_cost_per_hour: 3.0       # USD, all cloud nodes together
-  idle_stop_minutes: 15
   providers:
     runpod:                    # no RunPod adapter is built yet; the simulated provider covers cloud bursts
       enabled: false

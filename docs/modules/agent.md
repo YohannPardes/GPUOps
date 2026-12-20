@@ -140,7 +140,7 @@ It checks where each piece of evidence came from, not what the evidence says.
 - **`RuleDecisions()`** answers every question with its `default` at confidence 1. It is unavailable if any question has no default.
 - **`FallbackDecisions(models)`** returns the first model's answers that don't raise. It is unavailable if none answers.
 
-`DecisionRoutes`, the `decisions` section of config.yaml, lists the answerers to try for each need: `fast`, `cheap`, `quality`, `complex` and `routing`.
+`DecisionRoutes`, the `decisions` section of config.yaml, lists the answerers to try for each need: `fast`, `cheap`, `quality` and `routing`.
 
 ### Who asks them
 
@@ -200,5 +200,4 @@ Real models and Jev are opt-in with `uv run pytest -m integration`. That needs t
 - **Grounding** checks where evidence came from, not what it says.
 - **The cap doesn't stop the LLM decision answerer.** Past the daily cap, `LlmDecisionModel` still calls the LLM: the meter counts its tokens but doesn't refuse. That contradicts the `daily_tokens` comment ("only deterministic work and Jev continue").
 - **"Jev is never the only one" isn't enforced.** `DecisionRoutes` says so, but a route of just `["jev"]` validates.
-- **`complex` has no caller yet.**
 - **Full scans.** `get_job_profile` reads every job in the store.
