@@ -106,6 +106,26 @@ def test_an_investigation_keeps_only_what_really_happened() -> None:
     assert report.confidence == "high"  # what's left still supports it
 
 
+def test_an_investigation_starts_from_the_telemetry_summary_and_the_knowledge_hits() -> None:
+    llm = FakeLlm(answers=[REPORT])
+    agent, _ = make_agent(llm)
+
+    agent.investigate(HOT)
+
+    told = " ".join(str(m.content) for m in llm.last_prompt)
+    assert '"node_id": "workstation"' in told and "raise num_workers" in told
+
+
+def test_a_report_may_cite_the_briefed_telemetry_and_documents_without_a_tool_call() -> None:
+    cited = REPORT | {"evidence": [{"source": "telemetry", "observation": "GPU 23% busy, CPU 97%"}]}
+    agent, _ = make_agent(FakeLlm(answers=[cited]))
+
+    report = agent.investigate(HOT)
+
+    assert [e.source for e in report.evidence] == ["telemetry"]
+    assert report.knowledge_sources == ["rb-dataloader"]
+
+
 def test_the_model_is_not_asked_for_what_the_backend_decides() -> None:
     finding = {k: v for k, v in REPORT.items() if k not in {"incident_id", "action_ids", "created_at"}}
     agent, _ = make_agent(FakeLlm(answers=[finding], script=[("get_job_logs", {"job_id": FAILED.id})]))

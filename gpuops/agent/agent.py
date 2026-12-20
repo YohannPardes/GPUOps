@@ -8,6 +8,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from gpuops.agent import prompts
+from gpuops.agent.brief import TELEMETRY, brief
 from gpuops.agent.grounding import ground
 from gpuops.agent.loop import AgentUnavailable, ToolLoop, Trace, ask_structured
 from gpuops.agent.tools import Backend, action_tools, read_tools
@@ -64,9 +65,13 @@ class Agent:
         finding = None
         if not self._ledger.exhausted():
             kind = "anomaly" if isinstance(about, Anomaly) else "failed job"
+            # it starts where the one-call diagnosis would end: the telemetry summary and the knowledge hits
+            start = brief(self._backend, about)
+            trace.tools_called.add(TELEMETRY)
+            trace.docs_retrieved.update(h.chunk.metadata.doc_id for h in start.hits)
             messages: list[BaseMessage] = [
                 SystemMessage(prompts.INVESTIGATE),
-                HumanMessage(f"Investigate this {kind}: {about.model_dump_json()}"),
+                HumanMessage(f"Investigate this {kind}: {about.model_dump_json()}\n\n{start.text()}"),
             ]
             tools = read_tools(self._backend, trace) + action_tools(self._backend, trace, incident_id)
             finding = self._loop.run(messages, tools, self._limits.incident[severity], Finding, trace)
