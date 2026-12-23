@@ -10,6 +10,7 @@ from typing import Any, cast
 import httpx
 import pytest
 import yaml
+from fastapi.testclient import TestClient
 
 from gpuops.config import AppConfig
 from gpuops.container import (
@@ -28,10 +29,13 @@ from gpuops.domain.agent import AgentLimits, Budget
 from gpuops.domain.decisions import Answerer, DecisionRoutes, Question, YesNo
 from gpuops.domain.fleet import FleetConfig
 from gpuops.domain.knowledge import Chunk, DocMetadata
+from gpuops.domain.monitoring import Condition, MonitoringRule
 from gpuops.domain.notifications import Notification
+from gpuops.domain.telemetry import SystemSample, TelemetryBatch
 from gpuops.fleet.config import load_fleet
 from gpuops.knowledge.openai_embedder import OpenAICompatEmbedder
 from gpuops.knowledge.vector_store import InMemoryVectorStore
+from gpuops.storage.sqlite import SqliteRuleStore
 from gpuops.telegram.transport import Button
 from tests.fakes import (
     ChatUser,
@@ -39,6 +43,7 @@ from tests.fakes import (
     FakeControlPlaneApi,
     FakeLlm,
     HashEmbedder,
+    RecordingNotifier,
     ScriptedDecisions,
     UnavailableDecisions,
 )
@@ -323,3 +328,58 @@ def test_the_embeddings_timeout_follows_config() -> None:
     embedder = build_dependencies(config(embeddings_timeout_s=300), FLEET, ENV).embedder
     assert isinstance(embedder, OpenAICompatEmbedder)
     assert embedder.timeout == 300
+
+
+@pytest.mark.parametrize(
+    "script",
+    [[], [("send_notification", {"severity": "warning", "title": "Slow", "text": "Data loading.", "reason": "r"})]],
+    ids=["the report", "the agent's own message"],
+)
+def test_the_administrator_gets_one_message_per_investigation(tmp_path: Path, script: list[Any]) -> None:
+    finding = {
+        "category": "cpu_bottleneck",
+        "severity": "warning",
+        "symptoms": ["slow"],
+        "hypotheses": [],
+        "probable_root_cause": "data loading",
+        "evidence": [{"source": "trigger", "observation": "CPU at 97%"}],
+        "confidence": "high",
+        "insufficient_evidence": False,
+        "knowledge_sources": [],
+    }
+    notifier = RecordingNotifier()
+    down: dict[Answerer, DecisionModel] = {name: UnavailableDecisions() for name in ("jev", "llm", "ollama")}
+    limits = LIMITS.model_copy(update={"incident": {"warning": BUDGET}})
+    deps = Dependencies(
+        FakeLlm(answers=[finding], script=script),
+        notifier,
+        HashEmbedder(),
+        InMemoryVectorStore(),
+        FakeClock(),
+        answerers=down,
+    )
+    rule = MonitoringRule(
+        id="busy",
+        name="busy CPU",
+        conditions=[Condition(metric="cpu_pct", op=">", threshold=90)],
+        severity="warning",
+        action="investigate",
+        created_by="user",
+    )
+    SqliteRuleStore(tmp_path / "gpuops.db").save(rule)
+    system = build_system(FLEET, tmp_path / "gpuops.db", "token", deps, limits)
+    api = TestClient(system.api)
+    batch = TelemetryBatch(
+        node_id="workstation",
+        collected_at=deps.clock(),
+        gpus=[],
+        system=SystemSample(cpu_pct=97, ram_used_mb=1, ram_total_mb=2),
+        processes=[],
+    )
+    sent = api.post("/api/telemetry", json=batch.model_dump(mode="json"), headers={"Authorization": "Bearer token"})
+    assert sent.is_success
+
+    system.tick()
+
+    [incident] = api.get("/api/incidents").json()
+    assert [n.incident_id for n in notifier.sent if n.incident_id] == [incident["incident_id"]]
