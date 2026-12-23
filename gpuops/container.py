@@ -245,8 +245,20 @@ def build_system(
     screening = Triage(decisions, incidents, clock, triage)
     if deps.chat_bot is not None:
         deps.chat_bot.route_with(decisions["routing"], triage.min_confidence)
+
+    def already_told(incident_id: str) -> bool:
+        """Whether the agent filed its own message about this incident: the action service delivers it."""
+        return any(p.kind == "send_notification" and p.incident_id == incident_id for p in actions.proposals())
+
     desk = IncidentDesk(
-        agent.investigate, incidents, deps.notifier, knowledge, screening.screen, screening.check, agent.learn
+        agent.investigate,
+        incidents,
+        deps.notifier,
+        knowledge,
+        screening.screen,
+        screening.check,
+        agent.learn,
+        already_told,
     )
     monitor = Monitor(rules, metrics, nodes, deps.notifier, clock, fleet.defaults.heartbeat_timeout_s)
     planner = BurstPlanner(scheduler, burst, actions)

@@ -73,6 +73,19 @@ def test_an_investigation_is_stored_told_and_searchable() -> None:
     assert hit.chunk.metadata.doc_id == "INC-1"
 
 
+def test_a_report_the_agent_already_wrote_to_the_administrator_about_is_not_told_again() -> None:
+    store, notifier, kb = InMemoryIncidentStore(), RecordingNotifier(), knowledge()
+    desk = IncidentDesk(
+        lambda about: REPORT, store, notifier, kb, already_told=lambda incident_id: incident_id == "INC-1"
+    )
+
+    desk.investigate(FAILED)
+
+    assert notifier.sent == []
+    assert store.list() == [REPORT]  # still filed
+    assert kb.search("CUDA out of memory", filters={"kind": "incident"})
+
+
 def test_an_unavailable_agent_files_nothing() -> None:
     store, notifier = InMemoryIncidentStore(), RecordingNotifier()
     desk = IncidentDesk(unavailable, store, notifier, knowledge())

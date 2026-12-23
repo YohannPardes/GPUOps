@@ -29,10 +29,13 @@ class IncidentDesk:
         screen: Callable[[Anomaly | Job], Screening] = lambda about: Screening(investigate=True),
         check: Callable[[IncidentReport], IncidentReport] = lambda report: report,
         learn: Callable[[IncidentReport, Correction], Lesson] | None = None,
+        already_told: Callable[[str], bool] = lambda incident_id: False,
     ) -> None:
         """investigate: the agent's investigation, which raises AgentUnavailable when the LLM can't be reached.
         screen: whether it is worth investigating (Triage.screen); check: the report's last check (Triage.check).
-        learn: the agent writing a lesson about a report a person corrected (Agent.learn)."""
+        learn: the agent writing a lesson about a report a person corrected (Agent.learn).
+        already_told: whether the agent wrote to the administrator itself about this incident id."""
+        self._already_told = already_told
         self._learn = learn
         self._investigate = investigate
         self._screen = screen
@@ -59,8 +62,8 @@ class IncidentDesk:
         return report
 
     def file(self, report: IncidentReport) -> None:
-        """Store the report, tell the administrator, and add it to the knowledge base. A notification or an ingest that
-        fails is logged: the report stays stored."""
+        """Store the report, tell the administrator unless the agent already did, and add it to the knowledge base.
+        A notification or an ingest that fails is logged: the report stays stored."""
         self._store.save(report)
         title = f"{report.category} on {report.node_id or 'the fleet'}"
         cause = report.probable_root_cause or "not established: insufficient evidence"
@@ -71,7 +74,8 @@ class IncidentDesk:
             node_id=report.node_id,
             incident_id=report.incident_id,
         )
-        self._tell(note)
+        if not self._already_told(report.incident_id):
+            self._tell(note)
         metadata = DocMetadata(
             doc_id=report.incident_id, kind="incident", source="gpuops", title=title, error_category=report.category
         )
