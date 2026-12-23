@@ -1,0 +1,11 @@
+# The same condition twice: once as a plain rule-based alert, once handed to the agent. The audience compares the two.
+- name: GPU draws little power while a job runs
+  conditions: [{metric: gpu_power_w, op: "<", threshold: 150, for_s: 60}]
+  only_while_job_running: true
+  severity: warning
+  action: notify
+- name: Low GPU power during a job
+  conditions: [{metric: gpu_power_w, op: "<", threshold: 150, for_s: 60}]
+  only_while_job_running: true
+  severity: warning
+  action: investigate

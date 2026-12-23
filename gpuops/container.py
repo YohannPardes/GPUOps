@@ -253,9 +253,13 @@ def build_system(
     investigated = {j.id for j in scheduler.jobs("failed")}  # failures from before this start are not redone
 
     def check() -> list[Anomaly]:
-        placements = [j.placement for j in scheduler.jobs("running") if j.placement]
-        busy = {(p.node_id, i) for p in placements if p.node_id for i in p.gpu_indices}  # rules "while a job runs"
-        return monitor.check(busy)
+        busy_since: dict[tuple[str, int], datetime] = {}  # for the rules "while a job runs"
+        for job in scheduler.jobs("running"):
+            if job.placement and job.placement.node_id and job.started_at:
+                for i in job.placement.gpu_indices:
+                    gpu = (job.placement.node_id, i)
+                    busy_since[gpu] = min(job.started_at, busy_since.get(gpu, job.started_at))
+        return monitor.check(busy_since)
 
     def tick() -> None:
         # Each step is attempted on its own, so one that fails (a store, a provider, a bug) never stops the others.

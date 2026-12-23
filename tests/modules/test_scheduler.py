@@ -394,6 +394,18 @@ def test_a_job_no_gpu_holds_and_no_rental_could_hold_is_rejected(bench: Bench) -
     assert bench.status(job_id) == "rejected"
 
 
+def test_an_estimate_says_when_only_a_rental_could_hold_the_job() -> None:
+    bench = Bench()
+    bench.scheduler = Scheduler(
+        bench.store, BestFitPlacement(SCHEDULING), bench.clock, lambda: "big", could_rent=lambda spec: spec.allow_cloud
+    )
+    owned_only = JobSpec(name="j", command=["x"], estimated_vram_gb=FREE + 20)
+    cloud = owned_only.model_copy(update={"allow_cloud": True})
+
+    assert bench.scheduler.estimate(cloud, bench.gpus, RESERVE).decision == "cloud"
+    assert bench.scheduler.estimate(owned_only, bench.gpus, RESERVE).decision == "reject"
+
+
 def test_an_estimate_counts_the_vram_of_placed_jobs_and_stores_nothing(bench: Bench) -> None:
     spec = JobSpec(name="j", command=["x"], estimated_vram_gb=BIG)
     estimate = bench.scheduler.estimate(spec, bench.gpus, RESERVE)

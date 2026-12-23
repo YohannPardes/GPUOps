@@ -84,6 +84,19 @@ def test_an_unsure_repeat_is_still_investigated() -> None:
     assert screening.investigate
 
 
+def test_a_failure_is_no_repeat_of_an_incident_whose_cause_was_never_established() -> None:
+    vague = report().model_copy(update={"insufficient_evidence": True})
+
+    assert triage(vague, fast=ScriptedDecisions(choose="INC-1")).screen(FAILED).investigate
+
+
+def test_the_repeat_question_tells_another_job_apart_from_the_same_one() -> None:
+    fast = ScriptedDecisions(choose="new")
+    triage(report(), fast=fast).screen(FAILED)
+
+    assert "same job" in fast.asked[0]["repeat"].instructions
+
+
 # --- triage ---
 
 

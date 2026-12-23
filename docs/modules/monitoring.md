@@ -27,7 +27,8 @@ A rule (`MonitoringRule`) has:
 - `conditions`: one or more, all of which must hold. Each condition has a `metric`, an `op` (`>`, `>=`, `<`
   or `<=`), a `threshold`, and `for_s`, how long it must hold (default 0, meaning the latest sample).
 - `node_id` and `gpu_index`: where it applies. `None` means every node or every GPU.
-- `only_while_job_running`: if set, the rule only counts while a job runs on that GPU.
+- `only_while_job_running`: if set, the rule only counts while a job runs on that GPU, from the job's start: the idle time
+  before it never counts towards `for_s`.
 - `severity` (`info`, `warning` or `critical`), and `action`: `notify` sends an alert, `investigate` hands the
   anomaly to the caller.
 - `cooldown_s` (default 600): the shortest time between two alerts of the rule on the same node and GPU.

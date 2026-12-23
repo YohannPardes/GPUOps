@@ -1,0 +1,43 @@
+# The demo's fleet: the real workstation, and two simulated machines beside it. Same schema as ../fleet.yaml.
+# A simulated machine's telemetry is made up by the demo (simulated.yaml), its jobs really run, on this PC's CPU.
+
+gpu_models:
+  rtx-5090:  {name: NVIDIA GeForce RTX 5090, vram_gb: 32, power_limit_w: 575}
+  rtx-4080:  {name: NVIDIA GeForce RTX 4080, vram_gb: 16, power_limit_w: 320}
+  rtx-4070:  {name: NVIDIA GeForce RTX 4070, vram_gb: 12, power_limit_w: 200}
+  a100-80gb: {name: NVIDIA A100 80GB, vram_gb: 80, power_limit_w: 400}
+  h100-80gb: {name: NVIDIA H100 80GB, vram_gb: 80, power_limit_w: 700}
+
+defaults:
+  vram_reserve_gb: 2
+  heartbeat_timeout_s: 15
+
+nodes:
+  - id: workstation            # real, read through NVML
+    kind: local
+    source: nvml
+    os: windows
+    gpus:
+      - {index: 0, model: rtx-5090}
+  - id: lab-1                  # simulated
+    kind: local
+    source: replay
+    replay_file: simulated.yaml
+    gpus:
+      - {index: 0, model: rtx-4080}
+  - id: lab-2                  # simulated
+    kind: local
+    source: replay
+    replay_file: simulated.yaml
+    gpus:
+      - {index: 0, model: rtx-4070}
+
+cloud:
+  max_nodes: 2
+  max_cost_per_hour: 3.0       # USD, all cloud nodes together
+  providers:
+    simulated:                 # prices are made up
+      enabled: true
+      offers:
+        - {model: a100-80gb, gpus: 1, cost_per_hour: 1.6}
+        - {model: h100-80gb, gpus: 2, cost_per_hour: 5.0}

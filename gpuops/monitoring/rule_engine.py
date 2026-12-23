@@ -4,7 +4,7 @@ telemetry from the MetricsStore and passes it in."""
 import math
 import operator
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from itertools import pairwise
 
@@ -72,21 +72,24 @@ class RuleEngine:
         self,
         rules: list[MonitoringRule],
         telemetry: dict[str, list[TelemetryBatch]],
-        busy_gpus: set[tuple[str, int]],
+        busy_since: Mapping[tuple[str, int], datetime],
         now: datetime,
     ) -> list[Anomaly]:
         """One anomaly per rule and per (node, GPU) whose every condition just started to hold on every sample
         of its last for_s seconds. `telemetry` maps each node to its recent batches, oldest first (an empty list
-        means the node is declared but silent). `busy_gpus` are the (node, GPU) pairs running a job now, for
-        rules with only_while_job_running; a rule only about the node counts it busy if any of its GPUs is."""
+        means the node is declared but silent). `busy_since` is when each (node, GPU) running a job
+        started to, for rules with only_while_job_running: they only count from then on, not the idle time before.
+        A rule only about the node counts it busy since the first of its GPUs was."""
         anomalies, firing = [], set()
         for rule in rules:
             for node_id, batches in telemetry.items():
                 if rule.node_id not in (None, node_id):
                     continue
                 for gpu_index in self._targets(rule, batches):
-                    if rule.only_while_job_running and not self._busy(node_id, gpu_index, busy_gpus):
-                        continue
+                    if rule.only_while_job_running:
+                        since = self._busy_since(node_id, gpu_index, busy_since)
+                        if since is None or (now - since).total_seconds() < max(c.for_s for c in rule.conditions):
+                            continue
                     key = (rule.id, node_id, gpu_index)
                     observed = self._observe(rule, batches, gpu_index, now)
                     if observed is None:
@@ -114,11 +117,13 @@ class RuleEngine:
         return [i for i in gpus if rule.gpu_index in (None, i)]
 
     @staticmethod
-    def _busy(node_id: str, gpu_index: int | None, busy_gpus: set[tuple[str, int]]) -> bool:
-        """Whether a job runs on that GPU, or on any GPU of the node for a rule only about the node."""
+    def _busy_since(
+        node_id: str, gpu_index: int | None, busy_since: Mapping[tuple[str, int], datetime]
+    ) -> datetime | None:
+        """Since when a job runs on that GPU, or on any GPU of the node for a rule only about the node."""
         if gpu_index is None:
-            return any(node == node_id for node, _ in busy_gpus)
-        return (node_id, gpu_index) in busy_gpus
+            return min((since for (node, _), since in busy_since.items() if node == node_id), default=None)
+        return busy_since.get((node_id, gpu_index))
 
     def _observe(
         self, rule: MonitoringRule, batches: list[TelemetryBatch], gpu_index: int | None, now: datetime

@@ -1,0 +1,38 @@
+# The jobs of the demo. `spec` is what is submitted, `runs_on` is where the scheduler puts it on an idle fleet, and
+# `truth` is what is really wrong, for the presenter only: it is never sent to the control plane.
+
+# scene 1: the same alert on three machines
+photo-classifier:
+  runs_on: workstation
+  truth: the data loader decodes images on one CPU thread, so the GPU waits for almost every batch
+  spec: {name: photo-classifier, command: [python, -m, demo.jobs.photo_classifier], estimated_vram_gb: 15}
+segmentation-train:
+  runs_on: lab-1
+  truth: the card overheats and slows itself down
+  spec: {name: segmentation-train, command: [python, -m, demo.jobs.segmentation_train], estimated_vram_gb: 13}
+speech-finetune:
+  runs_on: lab-2
+  truth: the job retries a download that can't succeed
+  spec: {name: speech-finetune, command: [python, -m, demo.jobs.speech_finetune], estimated_vram_gb: 9}
+
+# scene 2: the audience picks a number, all on the real GPU
+job-1:
+  runs_on: workstation
+  truth: "out of memory: the validation batch is far too big for the job's share of the GPU"
+  spec: {name: job-1, command: [python, -m, demo.jobs.job_1], estimated_vram_gb: 15}
+job-2:
+  runs_on: workstation
+  truth: "memory leak: it keeps every step's activations, and ends on the same error as job-1"
+  spec: {name: job-2, command: [python, -m, demo.jobs.job_2], estimated_vram_gb: 15}
+job-3:
+  runs_on: workstation
+  truth: "a bug that looks like a GPU fault: a label outside the class range trips a CUDA assert"
+  spec: {name: job-3, command: [python, -m, demo.jobs.job_3], estimated_vram_gb: 15}
+job-4:
+  runs_on: workstation
+  truth: "a wrong path: the dataset file doesn't exist"
+  spec: {name: job-4, command: [python, -m, demo.jobs.job_4], estimated_vram_gb: 15}
+job-5:
+  runs_on: workstation
+  truth: nothing is wrong, it is a healthy job at full load
+  spec: {name: job-5, command: [python, -m, demo.jobs.job_5], estimated_vram_gb: 15}

@@ -56,7 +56,7 @@ def test_a_healthy_node_raises_nothing() -> None:
     s = Setup(user_rule("notify"))
     s.report_for(90, temp=60.0)
 
-    assert s.monitor.check(set()) == []
+    assert s.monitor.check({}) == []
     assert s.notifier.sent == []
 
 
@@ -64,7 +64,7 @@ def test_a_notify_rule_that_fires_sends_one_alert_about_its_rule_and_node() -> N
     s = Setup(user_rule("notify"))
     s.report_for(90, temp=85.0)
 
-    [anomaly] = s.monitor.check(set())
+    [anomaly] = s.monitor.check({})
 
     [alert] = s.notifier.sent
     assert anomaly.rule_id == "hot"
@@ -77,26 +77,26 @@ def test_samples_that_do_not_line_up_with_the_check_still_alert() -> None:
     s.report_for(120, temp=85.0)
     s.clock.advance(1)
 
-    assert [a.rule_id for a in s.monitor.check(set())] == ["hot"]
+    assert [a.rule_id for a in s.monitor.check({})] == ["hot"]
 
 
 def test_a_rule_added_later_sees_the_history_already_stored() -> None:
     s = Setup(user_rule("notify"))
     s.report_for(400, temp=70.0)
-    s.monitor.check(set())
+    s.monitor.check({})
 
     s.rule_store.save(
         user_rule("notify", id="warm", conditions=[HOT.model_copy(update={"threshold": 65, "for_s": 300})])
     )
 
-    assert [a.rule_id for a in s.monitor.check(set())] == ["warm"]
+    assert [a.rule_id for a in s.monitor.check({})] == ["warm"]
 
 
 def test_an_investigate_rule_is_returned_without_an_alert() -> None:
     s = Setup(user_rule("investigate"))
     s.report_for(90, temp=85.0)
 
-    assert [a.rule_id for a in s.monitor.check(set())] == ["hot"]
+    assert [a.rule_id for a in s.monitor.check({})] == ["hot"]
     assert s.notifier.sent == []
 
 
@@ -118,7 +118,7 @@ def test_a_failed_alert_does_not_lose_the_others_or_the_anomalies() -> None:
     s = Setup(user_rule("notify"), user_rule("investigate", id="look"), notifier=flaky, nodes=("ws", "lab"))
     s.report_for(90, nodes=("ws", "lab"), temp=85.0)
 
-    anomalies = s.monitor.check(set())
+    anomalies = s.monitor.check({})
 
     assert sorted((a.rule_id, a.node_id) for a in anomalies) == [
         ("hot", "lab"),
@@ -133,16 +133,16 @@ def test_a_channel_that_stays_down_does_not_stop_monitoring() -> None:
     s = Setup(user_rule("notify"), notifier=FailingNotifier())
     s.report_for(90, temp=85.0)
 
-    assert [a.rule_id for a in s.monitor.check(set())] == ["hot"]
+    assert [a.rule_id for a in s.monitor.check({})] == ["hot"]
 
 
 def test_a_hot_node_gone_silent_only_raises_the_silence() -> None:
     s = Setup(user_rule("notify"))
     s.report_for(90, temp=85.0)
-    s.monitor.check(set())
+    s.monitor.check({})
 
     s.clock.advance(timedelta(minutes=10).total_seconds())
-    s.monitor.check(set())
+    s.monitor.check({})
 
     assert [n.rule_id for n in s.notifier.sent] == ["hot", "builtin-node-silent"]
 
@@ -150,11 +150,11 @@ def test_a_hot_node_gone_silent_only_raises_the_silence() -> None:
 def test_a_node_gone_silent_alerts_once() -> None:
     s = Setup()
     s.report_for(10)
-    assert s.monitor.check(set()) == []
+    assert s.monitor.check({}) == []
 
     for wait_s in (DEFAULTS.heartbeat_timeout_s + 5, 5, timedelta(hours=2).total_seconds()):
         s.clock.advance(wait_s)
-        s.monitor.check(set())
+        s.monitor.check({})
 
     [alert] = s.notifier.sent
     assert (alert.node_id, alert.severity) == ("ws", "critical")
@@ -166,6 +166,6 @@ def test_a_node_never_heard_from_alerts_unless_it_is_not_expected_to_report() ->
     s.nodes.upsert(node("returned", status="stopped"))
     s.clock.advance(timedelta(minutes=1).total_seconds())
 
-    s.monitor.check(set())
+    s.monitor.check({})
 
     assert [n.node_id for n in s.notifier.sent] == ["ws"]

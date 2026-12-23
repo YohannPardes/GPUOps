@@ -97,9 +97,7 @@ class Scheduler:
             if _waits_for(job, stopping):
                 continue  # its room is being made
             running = [j for j in placed if j.status == "running"]
-            placement = self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
-            if placement.decision == "reject" and self._could_rent(job.spec):
-                placement = Placement(decision="cloud", reason=f"no GPU of the fleet can hold it; {placement.reason}")
+            placement = self._place(job, gpus, running, vram_reserve_gb)
             if placement == job.placement and placement.decision in ("queue", "cloud"):
                 continue  # still waiting for the same reason: nothing to write
             job.placement = placement
@@ -127,7 +125,14 @@ class Scheduler:
         gpus = [g.model_copy(update={"vram_committed_gb": _committed(g, placed)}) for g in gpus]
         job = Job(id="estimate", spec=spec, status="queued", submitted_at=self._clock())
         running = [j for j in placed if j.status == "running"]
-        return self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
+        return self._place(job, gpus, running, vram_reserve_gb)
+
+    def _place(self, job: Job, gpus: list[GpuState], running: list[Job], vram_reserve_gb: float) -> Placement:
+        """The policy's placement, or "cloud" when no GPU of the fleet can hold the job but a rented one could."""
+        placement = self._policy.place(job, gpus, running, vram_reserve_gb, self._clock())
+        if placement.decision == "reject" and self._could_rent(job.spec):
+            return Placement(decision="cloud", reason="no GPU of the fleet can hold it, but a rented one could")
+        return placement
 
     @_locked
     def orders(self, node_id: str) -> NodeOrders:

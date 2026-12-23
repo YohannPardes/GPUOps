@@ -65,7 +65,7 @@ class RulesDiagnoser(Diagnoser):
         priority = list(rules)
         telemetry = {n.id: case.backend.metrics.recent(n.id, case.now - WINDOW) for n in case.backend.nodes.list()}
         anomalies = RuleEngine(max_gap_s=3 * EVERY_S).evaluate(
-            [rule for rule, _ in rules.values()], telemetry, set(), case.now
+            [rule for rule, _ in rules.values()], telemetry, {}, case.now
         )
         # the trigger's node first, then the most specific rule
         anomalies.sort(key=lambda a: (a.node_id != node_id, priority.index(a.rule_id)))
