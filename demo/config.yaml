@@ -1,0 +1,51 @@
+# The demo control plane: ../config.yaml with its own fleet, database and Qdrant collection.
+# Relative paths are read next to this file.
+
+fleet_file: fleet.yaml
+database: ../var/demo.db        # SQLite; its folder is created at start
+
+server:
+  host: 0.0.0.0
+  port: 8000
+  tick_interval_s: 5           # one cycle: monitoring, investigations, approved actions, placement
+
+agent:                         # the most one run may spend; a run that hits a limit concludes from what it has
+  incident:                    # investigations, by the anomaly's severity
+    info:     {max_tool_calls: 4,  timeout_s: 60,  max_tokens: 20000}
+    warning:  {max_tool_calls: 8,  timeout_s: 120, max_tokens: 50000}
+    critical: {max_tool_calls: 12, timeout_s: 180, max_tokens: 100000}
+  question: {max_tool_calls: 6, timeout_s: 90, max_tokens: 40000}  # the chat bot's HTTP timeout must exceed this
+  drafting: {max_tool_calls: 4, timeout_s: 60, max_tokens: 20000}  # rules and jobs from plain language
+  stall_after_calls: 3         # stop after this many calls in a row that add no new evidence
+  daily_tokens: 2000000        # across every run
+
+llm:                           # every LLM call, hosted or Ollama
+  max_output_tokens: 4096      # per answer: a model that runs away stops here
+  think: false                 # Ollama thinking mode (qwen3...); null leaves it to the model
+
+scheduling:                    # when a job of importance 1-4 spares a running lower one instead of stopping it
+  spare_if_progress_at_least: 0.8
+  spare_if_remaining_under_minutes: 60
+  resume_protection_minutes: 10
+
+decisions:                     # answerers to try in order for each need: rules, jev, llm, ollama
+  fast:    [jev, llm, ollama]
+  cheap:   [ollama, jev, llm]
+  quality: [llm, ollama, rules]
+  routing: [rules, jev, llm]
+
+triage:                        # decisions around investigations: triage and dedup (fast), failure cause (cheap),
+                               # the grounding check (quality), Telegram text routing (routing)
+  min_confidence: 0.8          # a decision less sure than this is ignored: investigate, keep the report
+  dedup_window_minutes: 60     # an incident this recent on the same node may be repeated by a new anomaly
+
+knowledge:
+  # Any OpenAI-compatible /embeddings API (Claude has none). Default: Ollama on the GPU PC (ollama pull nomic-embed-text).
+  # A hosted alternative: https://api.openai.com/v1, text-embedding-3-small, 1536, with EMBEDDINGS_API_KEY set.
+  embeddings_url: http://localhost:11434/v1
+  embeddings_model: nomic-embed-text
+  embeddings_timeout_s: 120    # per request; the first one waits for a cold Ollama to load the model
+  dimension: 768               # must match the model; changing it needs a new collection
+  qdrant_url: http://127.0.0.1:6333
+  collection: gpuops-demo
+  docling: false               # true reads PDF and DOCX; needs `uv sync --group docling`

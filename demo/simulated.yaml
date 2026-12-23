@@ -1,0 +1,11 @@
+# What each simulated machine's telemetry shows while it runs a job, by phase (after_s: seconds since the job started).
+# Without a job it idles. The control plane is never told any of this: it only gets the readings.
+
+lab-1:                         # overheats: full speed for a minute, then the card slows itself down
+  - after_s: 0
+    load: {node_id: lab-1, cpu_pct: 22, gpus: [{index: 0, utilization_pct: 98, memory_used_gb: 12.4, temperature_c: 93, power_pct: 92}]}
+  - after_s: 60
+    load: {node_id: lab-1, cpu_pct: 20, gpus: [{index: 0, utilization_pct: 97, memory_used_gb: 12.4, temperature_c: 92, power_pct: 36, throttle_reasons: [hw_thermal_slowdown]}]}
+lab-2:                         # its job waits for the network: nothing reaches the GPU
+  - after_s: 0
+    load: {node_id: lab-2, cpu_pct: 3, gpus: [{index: 0, utilization_pct: 0, memory_used_gb: 0.6, temperature_c: 38, power_pct: 11}]}
