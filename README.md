@@ -35,6 +35,14 @@ Each part has its own README with how to set it up and run it.
 | Evaluation: rules vs LLM vs RAG vs agent, on 32 fault-injection scenarios | `evaluation/` | [evaluation/README.md](evaluation/README.md) |
 | Tests and development workflow | `tests/` | [tests/README.md](tests/README.md) |
 
+## Results
+
+On 32 fault-injection scenarios (16 dev, 16 held out), rules alone score 69% on the held-out set. They never raise a
+false alarm, but they miss VRAM leaks and jobs that fail on their own bugs. With Claude Opus 5.5, one LLM call scores
+98%, retrieval 94% and the agent 92%, and the agent also files actions for most incidents. The per-scenario results for
+qwen3:8b, Sonnet 5.5 and Opus 5.5, and the failure modes of each, are in
+[evaluation/README.md](evaluation/README.md#results).
+
 [Documentation.md](Documentation.md) explains the architecture, the components, the agent's tools, the integrations,
 the decisions and the challenges. [docs/modules/](docs/modules/) has one reference page per module.
 
