@@ -267,8 +267,8 @@ LLM call (B), an LLM call with RAG (C), and the full agent (D). How it runs and 
 [evaluation/README.md](evaluation/README.md).
 
 **Results.** Measured on 2026-12-19 with `qwen3:8b` via Ollama on the RTX 5090, 2 repeats per scenario, on main at c690828
-(with pull requests 46 to 51): answers capped at 4,096 tokens, Ollama's thinking off. No hosted model has been evaluated
-yet. The dev set is the one looked at while improving the prompts and the agent; the test set was never used for tuning.
+(with pull requests 46 to 51): answers capped at 4,096 tokens, Ollama's thinking off. Claude Sonnet 5.5 and Opus 5.5
+were run later; their results follow these tables. The dev set is the one looked at while improving the prompts and the agent; the test set was never used for tuning.
 
 Dev set, 16 scenarios:
 
@@ -306,7 +306,23 @@ Accuracy by severity, from everyday nuisances and false alarms (`info`) to outag
 - **One LLM call (B)** has the best test score, 81%, and **retrieval (C)** follows at 75%. Both diagnose every real fault
   of the test set.
 - **The agent (D)** is the weakest, at 62% on both sets. It finds the right place every time, but often calls the
-  evidence insufficient. It proposed nothing unsafe. Whether a larger model does better is not measured.
+  evidence insufficient. It proposed nothing unsafe.
+
+**With Claude.** The same scenarios were run on Claude Sonnet 5.5 (Dec 20, 3 repeats) and Claude Opus 5.5 (Dec 22, 3
+repeats) through the Claude Code CLI on the subscription. By then, the agent started from the same telemetry summary
+and knowledge hits as C, and for Opus it also had the summary as a tool, so D's code differs between the runs.
+
+| Accuracy, dev / test | qwen3:8b | Sonnet 5.5 | Opus 5.5 |
+|---|---|---|---|
+| A_rules (no LLM) | 81% / 69% | | |
+| B_llm | 69% / 81% | 88% / 71% | 90% / 98% |
+| C_llm_rag | 75% / 75% | 81% / 81% | 88% / 94% |
+| D_agent | 62% / 62% | 75% / 90% | 77% / 92% |
+
+Opus finds every real fault in B and C. Its remaining errors, and most of Sonnet's, are labelling choices: a healthy
+machine filed as `other` instead of `insufficient_evidence`, and an offline node named correctly but flagged as unsure.
+No run proposed anything unsafe. The per-scenario results and the failure modes are in
+[evaluation/README.md](evaluation/README.md#results).
 
 **Can the LLM help itself?** Not reliably, with this model. It writes notes about its own mistakes on the 16 dev scenarios
 and half of the test set, and the other 8 test scenarios are scored without and with those notes, 3 repeats each. This was
@@ -330,13 +346,13 @@ note is not retried. Of the notes it kept, about two thirds (23 of 35, then 21 o
 
 The notes are LLM-made and kept apart from the factual documents, in `evaluation/lessons/test-run-1/` and
 `evaluation/lessons/test/` (run 2). The full tables are in
-[learning-run-1.md](evaluation/results/learning-run-1.md) and [learning.md](evaluation/results/learning.md) (run 2).
+[learning-run-1.md](evaluation/results/qwen3-8b/learning-run-1.md) and [learning.md](evaluation/results/qwen3-8b/learning.md) (run 2).
 
 **How far to trust the scores.** The two repeats of a scenario always agree within a run, so repeats don't show the
 variation. D changed its verdict on 3 of the 16 test scenarios between a full run and a learning run of the same code; A, B
 and C changed none. One scenario is worth about 6 points (12 in the notes experiment), so small differences for D mean
 little. Another program shared the GPU, so the times are indicative. The per-scenario matrix is in
-[evaluation/results/results.md](evaluation/results/results.md).
+[evaluation/results/qwen3-8b/results.md](evaluation/results/qwen3-8b/results.md).
 
 ## Known limits
 

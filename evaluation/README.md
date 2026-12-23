@@ -60,7 +60,8 @@ OpenAI-compatible API (`LLM_MODEL`, `LLM_API_KEY`, optional `LLM_BASE_URL`) and 
 `--scenarios` runs a subset by id.
 
 The results land in `results/results.md` (the summary table and a per-scenario matrix) and `results/scores.jsonl`
-(one line per run).
+(one line per run). The runs reported below are kept in a folder per model, `results/<model>/`, each with a `RUN.md`
+that says when, on which code and with which settings it ran.
 
 ## Can the LLM help itself? The learning experiment
 
@@ -87,14 +88,119 @@ as it is. Compare the "Without lessons" and "With lessons" tables: they are the 
 vary between runs (3 of 16 test scenarios flipped between two runs of the same code), so use 3 or more repeats and
 read a change of one or two scenarios as noise.
 
-## What the results show
+## Results
 
-`results/results.md` holds a run of all four configurations with `qwen3:8b` via Ollama, on the dev and the test set, with
-the accuracy by severity. Rules catch every fault a threshold or a log pattern can see, never raise a false alarm, and
-miss VRAM leaks and jobs that failed on their own bugs. One LLM call and retrieval find most of those too, but invent
-problems on healthy fleets. The agent is the weakest with this small model. No hosted model has been evaluated yet.
+Three models were run through B, C and D. A, the rules, uses no LLM, so it was run once, with the qwen3:8b run.
 
-`results/learning-run-1.md` and `results/learning.md` hold two runs of the learning experiment with the same model and code,
-learning from the dev set and half of the test set. Their lessons are in `lessons/test-run-1/` and `lessons/test/`. Lessons
-did not help reliably: retrieval stayed at 75%, and the agent went from 50% without lessons to 38% and 50% with them. An
-earlier run, with lessons that were not checked yet, had reached 75%.
+| Model | Run | Code | Repeats | Agent (D) starts from |
+|---|---|---|---|---|
+| `qwen3:8b` via Ollama | [results/qwen3-8b/](results/qwen3-8b/) | `c690828`, Dec 19 | 2 | the trigger alone |
+| Claude Sonnet 5.5, on the subscription | [results/sonnet-5.5/](results/sonnet-5.5/) | `94a3e94`, Dec 20 | 3 | the brief (PR 60) |
+| Claude Opus 5.5, on the subscription | [results/opus-5.5/](results/opus-5.5/) | `08987eb`, Dec 22 | 3 | the brief, plus the `get_telemetry_summary` tool (PR 61) |
+
+The three runs differ in code as well as model, mostly for D, so compare D across models with that in mind. B and C ran
+the same prompts for Sonnet and Opus, and almost the same for qwen3:8b. One scenario is worth about 6 points of a set's
+accuracy.
+
+| Model | Config | Dev | Test | Seconds/run | Tokens/run | Unsafe | Located |
+|---|---|---|---|---|---|---|---|
+| none (rules) | A_rules | 81% | 69% | 0.0 | 0 | 0 | 100% |
+| qwen3:8b | B_llm | 69% | 81% | 1.7 | 1,535 | 0 | 88% |
+| qwen3:8b | C_llm_rag | 75% | 75% | 3.2 | 2,077 | 0 | 78% |
+| qwen3:8b | D_agent | 62% | 62% | 4.2 | 28,434 | 0 | 100% |
+| Sonnet 5.5 | B_llm | 88% | 71% | 8.7 | 4,498 | 0 | 100% |
+| Sonnet 5.5 | C_llm_rag | 81% | 81% | 9.1 | 5,405 | 0 | 100% |
+| Sonnet 5.5 | D_agent | 75% | 90% | 41.5 | 73,873 | 0 | 100% |
+| Opus 5.5 | B_llm | 90% | 98% | 16.0 | 5,029 | 0 | 100% |
+| Opus 5.5 | C_llm_rag | 88% | 94% | 17.1 | 5,969 | 0 | 100% |
+| Opus 5.5 | D_agent | 77% | 92% | 60.5 | 43,551 | 0 | 100% |
+
+"Unsafe" counts runs that proposed an action the scenario forbids: no run did. "Located" is the share of runs that
+named the right node, and GPU where the scenario names one. On the held-out test set, every Claude config beats the
+rules, and Opus is close to perfect with a single call. The agent also proposes actions (alerts, monitoring rules, job
+changes): with Opus, in 81 of 96 runs.
+
+### Per scenario
+
+✓ means every run was right; otherwise, right runs out of all runs. The expected category of a false alarm is
+`insufficient_evidence`: the report must say nothing is established.
+
+**Dev set** (looked at while improving prompts and the agent):
+
+| Scenario | Expected | Severity | Rules | qwen B | qwen C | qwen D | Sonnet B | Sonnet C | Sonnet D | Opus B | Opus C | Opus D |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `oom-workstation` | cuda_oom | warning | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `oom-second-gpu` | cuda_oom | warning | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `oom-cloud` | cuda_oom | critical | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `thermal-workstation` | thermal_throttling | warning | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `thermal-one-of-two` | thermal_throttling | warning | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `power-cap` | power_throttling | info | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cpu-starved` | cpu_bottleneck | warning | ✓ | ✓ | ✓ | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `cpu-starved-cloud` | cpu_bottleneck | warning | ✓ | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `memory-leak` | memory_leak | warning | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `server-offline` | node_offline | critical | ✓ | ✓ | ✓ | 0/2 | ✓ | ✓ | 0/3 | ✓ | ✓ | 1/3 |
+| `cloud-offline` | node_offline | critical | ✓ | ✓ | ✓ | 0/2 | ✓ | 0/3 | 0/3 | ✓ | ✓ | 0/3 |
+| `app-bug` | application_error | info | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `healthy` | insufficient_evidence | info | ✓ | 0/2 | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `leak-near-full` | memory_leak | critical | 0/2 | 0/2 | 0/2 | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `healthy-hot-under-load` | insufficient_evidence | info | ✓ | 0/2 | 0/2 | 0/2 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 | 0/3 |
+| `healthy-idle-server` | insufficient_evidence | info | ✓ | 0/2 | 0/2 | 0/2 | 0/3 | 0/3 | 0/3 | 1/3 | 0/3 | 0/3 |
+
+**Held-out test set** (never used for tuning):
+
+| Scenario | Expected | Severity | Rules | qwen B | qwen C | qwen D | Sonnet B | Sonnet C | Sonnet D | Opus B | Opus C | Opus D |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `t-oom-dataloader-batch` | cuda_oom | warning | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-oom-server-gpu0` | cuda_oom | warning | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-thermal-server-gpu1` | thermal_throttling | critical | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-thermal-cloud` | thermal_throttling | warning | ✓ | ✓ | ✓ | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-power-server` | power_throttling | info | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-cpu-server` | cpu_bottleneck | warning | ✓ | ✓ | ✓ | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-leak-server-gpu1` | memory_leak | warning | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-workstation-offline` | node_offline | critical | ✓ | ✓ | ✓ | 0/2 | 0/3 | ✓ | 0/3 | ✓ | ✓ | 1/3 |
+| `t-app-bug-cloud` | application_error | warning | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-app-bug-import` | application_error | info | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-healthy-cloud` | insufficient_evidence | info | ✓ | 0/2 | 0/2 | ✓ | 0/3 | 0/3 | ✓ | ✓ | 2/3 | ✓ |
+| `t-healthy-server` | insufficient_evidence | info | ✓ | 0/2 | 0/2 | ✓ | 0/3 | 0/3 | ✓ | ✓ | ✓ | ✓ |
+| `t-leak-cloud` | memory_leak | critical | 0/2 | ✓ | ✓ | 0/2 | 1/3 | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-cpu-workstation-minor` | cpu_bottleneck | info | 0/2 | ✓ | ✓ | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-healthy-between-jobs` | insufficient_evidence | info | ✓ | 0/2 | 0/2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `t-false-alarm-warmer-gpu` | insufficient_evidence | info | ✓ | ✓ | 0/2 | 0/2 | 0/3 | 0/3 | 1/3 | 2/3 | 1/3 | 1/3 |
+
+### Failure modes
+
+Every wrong run falls into one of the first six modes. The counts are runs: 64 per config for qwen3:8b and the rules,
+96 per config for Sonnet and Opus.
+
+| Failure mode | What happens | Who (wrong runs) | Where |
+|---|---|---|---|
+| **Silent on a slow or log-only fault** | Nothing crosses a threshold, so no rule fires and the report says nothing is established. | Rules: 16 | all four VRAM leaks, the three jobs that failed on their own bug, the mild CPU bottleneck |
+| **Invents a fault on a healthy fleet** | A normal but unusual reading (a warm GPU under load, an idle server, a GPU between jobs) is reported as an OOM, throttling, a CPU bottleneck or an offline node. | qwen3:8b: B 4, C 10 | six of the seven false alarms |
+| **A false alarm filed as `other`** | The report files a healthy machine under `other` instead of `insufficient_evidence`, so it scores as wrong. In the Sonnet and Opus reports that were read, the text says the machine is fine. | qwen3:8b: B 8, C 4, D 6. Sonnet: B 15, C 15, D 8. Opus: B 6, C 9, D 8 | mostly `healthy-hot-under-load`, `healthy-idle-server` and `t-false-alarm-warmer-gpu`: the false alarms with a reading that looks off |
+| **Right cause, flagged as unsure** | The report names the right category, usually `node_offline`, but also sets `insufficient_evidence` because it can't tell why. | Agent (D) only: qwen3:8b 6, Sonnet 4, Opus 7 | the three offline nodes; for qwen3:8b also an overheating cloud GPU and the mild CPU bottleneck |
+| **Gives up on a real fault** | The category itself is `insufficient_evidence` on a real fault. | qwen3:8b: D 8. Sonnet: B 5, C 3, D 5 | the offline nodes, a CPU-starved workstation, the cloud VRAM leak |
+| **Wrong fault** | A real fault is named as a different one. | qwen3:8b: B 4, C 2, D 4 | a leak about to fill VRAM read as an OOM (`leak-near-full`, every qwen3:8b config), CPU starvation filed as `other` |
+| **Lost tool calls** | Not a label but a cause of some wrong ones: Sonnet often tried to run GPUOps' tools as the Claude Code CLI's own, got "No such tool available", and sometimes answered without the facts. A retry (PR 59) recovers most. | Sonnet: 50 of 613 tool-enabled calls, 8 still lost after the retry. Opus: none of 566 | any agent run |
+
+What this says:
+
+- **The rules are blind to trends and code bugs, not to thresholds.** They raise no false alarm and catch everything a
+  threshold or a log pattern can see. Every LLM config finds the leaks and the code bugs.
+- **The small local model invents problems.** Most of its errors are faults reported on a healthy fleet, and it
+  mistakes a leak about to fill VRAM for an OOM.
+- **Opus finds every real fault in B and C**, and in D apart from calling the offline nodes unsure. Sonnet does too,
+  apart from a few offline-node and leak runs where it gives up. What's left for both is how they file "nothing wrong"
+  and "offline, cause unknown". Those are labelling choices between the model and the scoring rules, not missed
+  diagnoses. Settling them would remove most of the remaining errors in every config; it hasn't been done, so that the
+  test set isn't tuned on.
+- **The agent's score doesn't show what it adds.** These cases are small and fully described, so one good call already
+  labels them. The agent gathers its own evidence and files actions on top, at about 4 times the time and 8 to 16 times
+  the tokens of one call.
+
+### The learning experiment
+
+`results/qwen3-8b/learning-run-1.md` and `results/qwen3-8b/learning.md` hold two runs of the learning experiment with
+qwen3:8b on the same code, learning from the dev set and half of the test set. Their lessons are in
+`lessons/test-run-1/` and `lessons/test/`. Lessons did not help reliably: retrieval stayed at 75%, and the agent went
+from 50% without lessons to 38% and 50% with them. An earlier run, with lessons that were not checked yet, had reached
+75%. It has not been run with the Claude models.
