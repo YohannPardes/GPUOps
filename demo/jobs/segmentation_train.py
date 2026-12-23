@@ -4,7 +4,7 @@ the simulated card slows itself down, and uses no GPU."""
 import random
 import time
 
-SLOWS_AFTER_S, MINUTES = 60, 20
+SLOWS_AFTER_S, MINUTES = 60, 6
 
 
 def main() -> None:

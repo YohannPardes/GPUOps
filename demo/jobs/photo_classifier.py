@@ -10,7 +10,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from demo.jobs.training import claim_share, small_net
 
-BATCH, RAW_MB, MINUTES = 8, 48, 20
+BATCH, RAW_MB, MINUTES = 8, 48, 6
 
 
 class Photos(Dataset[torch.Tensor]):  # type: ignore[misc]  # torch isn't installed where mypy runs
@@ -28,6 +28,7 @@ class Photos(Dataset[torch.Tensor]):  # type: ignore[misc]  # torch isn't instal
 
 
 def main() -> None:
+    torch.set_num_threads(1)
     device = claim_share()
     net = small_net(device)
     optimizer = torch.optim.SGD(net.parameters(), lr=0.01)

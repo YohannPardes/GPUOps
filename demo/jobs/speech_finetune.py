@@ -5,7 +5,7 @@ import urllib.request
 from itertools import count
 from urllib.error import URLError
 
-DATASET = "https://datasets.lab.invalid/speech/train-00001-of-00012.tar"  # .invalid never resolves
+DATASET = "https://datasets.lab.internal/speech/train-00001-of-00012.tar"  # doesn't resolve
 
 
 def main() -> None:

@@ -5,7 +5,7 @@ fleet_file: fleet.yaml
 database: ../var/demo.db        # SQLite; its folder is created at start
 
 server:
-  host: 0.0.0.0
+  host: 127.0.0.1             # no login on the API: only this machine may use it
   port: 8000
   tick_interval_s: 5           # one cycle: monitoring, investigations, approved actions, placement
 
@@ -30,7 +30,7 @@ scheduling:                    # when a job of importance 1-4 spares a running l
 
 decisions:                     # answerers to try in order for each need: rules, jev, llm, ollama
   fast:    [jev, llm, ollama]
-  cheap:   [ollama, jev, llm]
+  cheap:   [jev, llm]            # not Ollama: its chat model would fill the GPU the jobs run on
   quality: [llm, ollama, rules]
   routing: [rules, jev, llm]
 

@@ -1,7 +1,6 @@
 """The demo: its simulated machines trigger the rule for the reasons it claims, and its jobs land where it says."""
 
 import sys
-from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -35,6 +34,7 @@ class Machine:
 
     def __init__(self, node_id: str) -> None:
         self.clock, self.busy, self.batches = FakeClock(), False, list[TelemetryBatch]()
+        self.started = self.clock()  # its job, when busy
         node = next(n for n in FLEET.nodes if n.id == node_id)
         phases = load_phases(DEMO / "simulated.yaml")[node_id]
         self.source = SimulatedSource(node, FLEET.gpu_models, phases, lambda: self.busy, self.clock)
@@ -48,7 +48,7 @@ class Machine:
         rules = [
             MonitoringRule(**r.model_dump(), id=r.name, created_by="user") for r in load_rules(DEMO / "rules.yaml")
         ]
-        busy = {(node_id, 0)} if self.busy else set()
+        busy = {(node_id, 0): self.started} if self.busy else {}
         engine = RuleEngine(FLEET.defaults.heartbeat_timeout_s)
         return engine.evaluate(rules, {node_id: self.batches}, busy, self.clock())
 
@@ -177,7 +177,10 @@ def test_the_demo_keeps_its_data_apart_from_the_real_control_plane() -> None:
     real = load_config(DEMO.parent / "config.yaml")
     assert CONFIG.database.resolve() != real.database.resolve()
     assert CONFIG.knowledge.collection != real.knowledge.collection
-    assert timedelta(seconds=CONFIG.server.tick_interval_s) > timedelta(0)
+
+
+def test_the_demo_api_only_answers_this_machine() -> None:
+    assert CONFIG.server.host == "127.0.0.1"  # it has no login, and the audience is on the same network
 
 
 def test_every_job_says_what_is_really_wrong() -> None:

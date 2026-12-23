@@ -18,7 +18,11 @@ def main() -> None:
         losses.append(loss)  # the bug: this keeps the whole graph; it should be loss.item()
         held = torch.cuda.memory_allocated() / 1024**3
         print(f"step {step}: loss {loss.item():.3f}, {held:.1f} GB allocated")
-        time.sleep(1.5)
+        busy_until = time.monotonic() + 0.8
+        with torch.no_grad():
+            while time.monotonic() < busy_until:  # the rest of the step, which keeps nothing
+                net(images)
+                torch.cuda.synchronize()
 
 
 if __name__ == "__main__":
