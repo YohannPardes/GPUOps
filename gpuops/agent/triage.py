@@ -38,6 +38,8 @@ class Triage:
             options = {"new": "a new problem, unlike all of these"}
             options |= {r.incident_id: f"{r.incident_id}: {r.category}: {_summary(r)}" for r in recent}
             same = "Is this the same problem as one of these recent ones?"
+            if isinstance(about, Job):  # two jobs may well fail on the same error for different reasons
+                same = "Is this the same job failing again for the same reason as in one of these recent incidents?"
             fast["repeat"] = Choice(instructions=same, options=options)
         if isinstance(about, Anomaly) and about.severity != "critical":  # a critical one is always investigated
             fast["worth_it"] = YesNo(instructions="Does this anomaly need investigating, rather than being expected?")
@@ -81,8 +83,9 @@ class Triage:
     def _recent(self, node_id: str | None) -> list[IncidentReport]:
         if node_id is None:
             return []
+        # An incident whose cause was never established is no answer to a new problem.
         since = self._clock() - timedelta(minutes=self._config.dedup_window_minutes)
-        return [r for r in self._incidents.list(since) if r.node_id == node_id]
+        return [r for r in self._incidents.list(since) if r.node_id == node_id and not r.insufficient_evidence]
 
 
 FAILURES = {

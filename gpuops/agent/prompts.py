@@ -21,7 +21,8 @@ INVESTIGATE = (
 ANSWER = (
     "You answer questions about a GPU fleet. Use the read tools to gather facts, citing only what they returned; "
     "get_telemetry_summary gives a quick picture of every node, or of one. "
-    "If you find a real problem, also fill in an incident report; otherwise leave it empty. " + CATEGORIES
+    "If you find a real problem, also fill in an incident report; otherwise leave it empty. "
+    "The backend decides whether it is filed, so don't say that you filed it. " + CATEGORIES
 )
 CONCLUDE = (
     "Conclude now from what the tools returned and what you were asked to investigate. Say insufficient_evidence "

@@ -2,7 +2,7 @@
 
 import logging
 from bisect import bisect_right
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 
 from gpuops.domain.monitoring import Anomaly, MonitoringRule
@@ -40,15 +40,16 @@ class Monitor:
         self._history: dict[str, list[TelemetryBatch]] = {}  # per node, oldest first
         self._reach_s = 0.0  # how far back the history goes
 
-    def check(self, busy_gpus: set[tuple[str, int]]) -> list[Anomaly]:
-        """Runs every rule over each reporting node's recent telemetry. Sends a notification for each anomaly
+    def check(self, busy_since: Mapping[tuple[str, int], datetime]) -> list[Anomaly]:
+        """Runs every rule over each reporting node's recent telemetry; `busy_since` is when each GPU running a job
+        started to. Sends a notification for each anomaly
         whose rule's action is "notify"; returns all anomalies, so the caller can investigate the others.
         A notification that fails is logged and doesn't stop the others."""
         now, rules = self._clock(), self._rules.list()
         self._set_reach(rules)
         nodes = [n.id for n in self._nodes.list() if n.status not in NOT_REPORTING]
         telemetry = {node_id: self._read(node_id, now) for node_id in nodes}
-        anomalies = self._engine.evaluate(rules, telemetry, busy_gpus, now)
+        anomalies = self._engine.evaluate(rules, telemetry, busy_since, now)
         notify = {r.id for r in rules if r.action == "notify"}
         for a in anomalies:
             if a.rule_id in notify:
