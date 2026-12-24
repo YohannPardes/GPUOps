@@ -20,7 +20,7 @@ Three files, each with one job:
 | File | Holds | Notes |
 |---|---|---|
 | `fleet.yaml` | The hardware: GPU model catalog, your nodes and their GPUs, cloud limits and providers | No GPU name or number lives in the code: all of them come from here. Each node reads telemetry through `nvml`, `ssh` or `replay`. |
-| `config.yaml` | How the control plane runs: server port and tick interval, agent budgets, scheduling, decision routes, knowledge base | Paths are relative to the file. Set `knowledge.embeddings_url` to your embeddings server and `knowledge.qdrant_url` to Qdrant. |
+| `config.yaml` | How the control plane runs: server port and tick interval, agent budgets, scheduling, decision routes, knowledge base | Paths are relative to the file. `knowledge.embeddings_url` and `knowledge.qdrant_url` default to this machine. Docker Compose replaces both (see `GPUOPS_EMBEDDINGS_URL` below). |
 | `.env` | Secrets, copied from `.env.example` | Never committed. |
 
 The variables in `.env`:
@@ -31,7 +31,8 @@ The variables in `.env`:
 | `CLAUDE_CODE_MODEL`, `CLAUDE_CODE_COMMAND` | one LLM at least | Claude on the Claude subscription, through the signed-in Claude Code CLI (`claude -p`), tried first. No API key. |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | one LLM at least | Claude. The model defaults to `claude-opus-5-5`. |
 | `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL` | | Any OpenAI-compatible chat API. |
-| `OLLAMA_URL`, `OLLAMA_MODEL` | | Ollama, for example `http://<gpu-pc>:11434` and `qwen3:8b`. |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | | Ollama, for example `http://<gpu-pc>:11434` and `qwen3:8b`. With Compose, Ollama on the same machine is `http://host.docker.internal:11434`. |
+| `GPUOPS_EMBEDDINGS_URL` | with Compose, if Ollama is on another machine | The embeddings API as the container reaches it, such as `http://<gpu-pc>:11434/v1`. Defaults to Ollama on the machine that runs Compose. |
 | `EMBEDDINGS_API_KEY` | if your embeddings API needs one | Not needed for Ollama. |
 | `JEV_DECISION_MODEL_KEY` | no | The Jev decision model (TypeSafe), first answerer of the `fast` decision chain (triage and dedup of investigations). |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_CHAT_ID` | no | Turn the Telegram bot on. The chat id must be your private chat with the bot ([setup](../docs/modules/telegram.md#setup)). |
@@ -45,6 +46,9 @@ The variables in `.env`:
 docker compose up -d --build     # API on port 8000, Qdrant on 127.0.0.1:6333
 docker compose logs -f gpuops
 ```
+
+It works the same on Linux and on Docker Desktop (Windows, macOS). On Linux, Ollama must listen on more than localhost for
+the container to reach it: start it with `OLLAMA_HOST=0.0.0.0`.
 
 `config.yaml` and `fleet.yaml` are mounted into the container, so editing them only needs
 `docker compose restart gpuops`. The SQLite database is kept in `./var`. Build with `--build-arg DOCLING=1` and set

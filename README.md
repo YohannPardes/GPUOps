@@ -33,6 +33,7 @@ Each part has its own README with how to set it up and run it.
 | Node agent and the job checkpoint helper, on each GPU machine | `gpuops/node_agent/`, `gpuops_job/` | [gpuops/node_agent/README.md](gpuops/node_agent/README.md) |
 | Knowledge base documents: runbooks, policies, GPU documentation | `docs/runbooks/`, `docs/knowledge/` | [docs/README.md](docs/README.md) |
 | Evaluation: rules vs LLM vs RAG vs agent, on 32 fault-injection scenarios | `evaluation/` | [evaluation/README.md](evaluation/README.md) |
+| Live demo: two simulated machines beside a real one, and jobs that break | `demo/` | [demo/README.md](demo/README.md) |
 | Tests and development workflow | `tests/` | [tests/README.md](tests/README.md) |
 
 ## Results
@@ -57,7 +58,8 @@ git clone https://github.com/yohannpardes/gpuops.git
 cd gpuops
 uv sync
 cp .env.example .env                 # fill in a collector token, one LLM, and optionally Telegram
-# edit fleet.yaml (your machines) and config.yaml (embeddings_url, qdrant_url)
+# edit fleet.yaml: your machines
+ollama pull nomic-embed-text         # the embeddings; if Ollama is on another machine, set GPUOPS_EMBEDDINGS_URL in .env
 
 docker compose up -d --build         # control plane on port 8000, Qdrant on 127.0.0.1:6333
 docker compose run --rm -v ./docs:/docs:ro gpuops python -m gpuops.ingest /docs/runbooks /docs/knowledge
