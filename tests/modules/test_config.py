@@ -80,3 +80,23 @@ def test_a_bad_value_is_refused(tmp_path: Path) -> None:
     config["knowledge"]["dimension"] = 0
     with pytest.raises(ValidationError):
         load_config(write(tmp_path, config))
+
+
+def test_the_environment_can_say_where_the_services_are(tmp_path: Path) -> None:
+    """Inside Docker Compose, Qdrant and Ollama have other addresses than on the host."""
+    env = {"GPUOPS_QDRANT_URL": "http://qdrant:6333", "GPUOPS_EMBEDDINGS_URL": "http://embeddings/v1"}
+    knowledge = load_config(write(tmp_path, valid()), env).knowledge
+    assert (knowledge.qdrant_url, knowledge.embeddings_url) == ("http://qdrant:6333", "http://embeddings/v1")
+
+
+@pytest.mark.parametrize("env", [{}, {"GPUOPS_QDRANT_URL": "", "GPUOPS_EMBEDDINGS_URL": ""}])
+def test_without_them_the_file_decides(tmp_path: Path, env: dict[str, str]) -> None:
+    knowledge = load_config(write(tmp_path, valid()), env).knowledge
+    assert knowledge.qdrant_url == valid()["knowledge"]["qdrant_url"]
+    assert knowledge.embeddings_url == valid()["knowledge"]["embeddings_url"]
+
+
+def test_the_shipped_config_expects_the_services_on_this_machine() -> None:
+    knowledge = load_config(ROOT / "config.yaml", {}).knowledge
+    assert "localhost" in knowledge.qdrant_url
+    assert "localhost" in knowledge.embeddings_url

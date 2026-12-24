@@ -5,7 +5,11 @@ services:
   gpuops:
     build: .
     env_file: .env
-    network_mode: host         # node agents reach it on the server's port 8000; it reaches Qdrant on localhost
+    environment:               # inside a container, localhost is the container itself; these replace config.yaml's URLs
+      GPUOPS_QDRANT_URL: http://qdrant:6333
+      GPUOPS_EMBEDDINGS_URL: ${GPUOPS_EMBEDDINGS_URL:-http://host.docker.internal:11434/v1}   # Ollama on this machine
+    extra_hosts: ["host.docker.internal:host-gateway"]   # Docker Desktop knows this name, Linux needs it declared
+    ports: ["8000:8000"]       # the API; node agents reach it here
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./fleet.yaml:/app/fleet.yaml:ro

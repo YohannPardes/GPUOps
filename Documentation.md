@@ -114,6 +114,7 @@ Each step is attempted on its own (`gpuops/guard.py`), so one that fails never s
 | Telegram | `gpuops/telegram/` | The administrator's chat: reports, Approve and Reject buttons, and questions to the agent | [telegram.md](docs/modules/telegram.md) |
 | API | `gpuops/api/` | FastAPI routes on the services `build_system` hands over | below |
 | Evaluation | `evaluation/` | Rules vs LLM vs RAG vs agent on 32 fault-injection scenarios | [evaluation/README.md](evaluation/README.md) |
+| Live demo | `demo/` | Two simulated machines beside the real workstation, and jobs that break in different ways | [demo/README.md](demo/README.md) |
 
 ### The API
 
@@ -138,11 +139,12 @@ question, `draft_rule` and `draft_job` from plain language. Every ability goes t
 loop (`ToolLoop`), which gives the chat model the tools with `bind_tools`, runs the calls the model asks for, then
 asks once for a structured conclusion with `with_structured_output`.
 
-**Read tools** (9), which gather evidence:
+**Read tools** (10), which gather evidence:
 
 | Tool | Reads |
 |---|---|
 | `get_fleet_status` | Every node and GPU with its latest measurements and status |
+| `get_telemetry_summary` | Per node over a window: status, CPU, and each GPU's min, mean and max readings with its throttle reasons |
 | `get_gpu_history` | One GPU's utilization, memory, temperature, power and throttling over a window |
 | `get_system_history` | A node's CPU and RAM over a window |
 | `list_jobs` | Jobs, filtered by status or node, newest first |
@@ -206,6 +208,7 @@ question ───────────────────────�
 |---|---|---|
 | **Telegram** | Bot API with long polling (`gpuops/telegram/bot_api.py`); the bot is an HTTP client of the control plane's own API | The administrator gets reports and approval requests on the phone, presses Approve or Reject, and types questions to the agent. End to end: alert or incident, message with buttons, press, `POST /api/actions/{id}/approve`, action runs on the next tick. |
 | **Claude API** (Anthropic) | `AnthropicProvider`, via `langchain-anthropic` | The main LLM |
+| **Claude Code CLI** | `ClaudeCodeProvider`, runs `claude -p` | Claude on a subscription instead of an API key; needs the signed-in CLI, so not inside Docker |
 | **OpenAI-compatible APIs** | `OpenAICompatProvider`, via `langchain-openai` | Any hosted or self-hosted model, as a second LLM |
 | **Ollama** | `OllamaProvider`, via `langchain-ollama`; also the embeddings server | A local LLM on the RTX 5090, so the assistant still works when the hosted API is down |
 | **Qdrant** | `qdrant-client` | The vector store |
@@ -214,7 +217,7 @@ question ───────────────────────�
 | **ntfy** | `NtfyNotifier` | Optional phone push for critical alerts |
 | **NVML / SSH** | `NvmlSource`, `SshSource` | Real GPU telemetry from Windows and Linux machines |
 
-All the LLMs that `.env` configures are used together: `FallbackLlm` tries Claude, then the OpenAI-compatible API,
+All the LLMs that `.env` configures are used together: `FallbackLlm` tries Claude (the CLI, then the API), then the OpenAI-compatible API,
 then Ollama, on every call.
 
 ## Decisions
@@ -258,7 +261,7 @@ then Ollama, on every call.
 - **Idempotent actions.** The tick may propose the same action again, and a Telegram press can be replayed after a
   restart. Proposals are keyed, approval returns 409 when already decided, and each approved action runs once.
 - **Testing without a GPU, an LLM or the network.** Fakes for every ABC (`tests/fakes.py`), a scripted `FakeLlm`
-  that knows no prompts, a `FakeClock`, and replayed telemetry make the whole suite run in about 30 seconds.
+  that knows no prompts, a `FakeClock`, and replayed telemetry make the whole suite run in about a minute.
 
 ## Evaluation
 

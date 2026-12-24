@@ -1,5 +1,7 @@
 """Reading config.yaml: how the control plane runs. Hardware lives in fleet.yaml and secrets in the environment."""
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -47,11 +49,18 @@ class AppConfig(BaseModel):
     llm: LlmConfig = LlmConfig()
 
 
-def load_config(path: Path) -> AppConfig:
+def load_config(path: Path, env: Mapping[str, str] = os.environ) -> AppConfig:
     """Parse and validate the file. Raises pydantic.ValidationError when it is invalid.
-    Relative fleet_file and database paths are read next to the config file, not from the working directory."""
+    Relative fleet_file and database paths are read next to the config file, not from the working directory.
+    GPUOPS_QDRANT_URL and GPUOPS_EMBEDDINGS_URL, when set, replace the file's addresses: compose.yaml sets them."""
     config = AppConfig.model_validate(yaml.safe_load(path.read_text()))
+    services = {"qdrant_url": env.get("GPUOPS_QDRANT_URL"), "embeddings_url": env.get("GPUOPS_EMBEDDINGS_URL")}
+    knowledge = config.knowledge.model_copy(update={field: url for field, url in services.items() if url})
     # an absolute path stays as it is: joining onto it gives it back
     return config.model_copy(
-        update={"fleet_file": path.parent / config.fleet_file, "database": path.parent / config.database}
+        update={
+            "fleet_file": path.parent / config.fleet_file,
+            "database": path.parent / config.database,
+            "knowledge": knowledge,
+        }
     )
